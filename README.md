@@ -1,0 +1,59 @@
+# Statement Analyzer
+
+Upload a bank / UPI statement (CSV or text-based PDF) and get:
+
+- categorized spending (Food Delivery, Shopping, Transport, Subscriptions, ...)
+- monthly totals and savings rate
+- recurring charges (subscriptions, recharges)
+- a next-month spend forecast with a range
+- **roast mode**: playful commentary generated from your numbers
+
+Everything is rule-based and runs locally. The statement is processed in memory and never stored or logged.
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+
+# 1. CLI (needs only pandas, numpy, pdfplumber)
+python scripts/make_sample.py                      # synthetic demo statement, no real data
+python -m app.cli sample_data/sample_statement.csv --seed 7
+
+# 2. Web app + API
+uvicorn app.main:app --reload                      # UI at http://127.0.0.1:8000, API docs at /docs
+curl -F file=@sample_data/sample_statement.csv "http://127.0.0.1:8000/analyze?roast=true"
+
+# 3. Tests
+pytest
+```
+
+## Layout
+
+```
+app/parser.py       CSV/PDF -> normalized DataFrame (date, description, amount, balance)
+app/categorizer.py  keyword rules with word-boundary matching -> (category, merchant)
+app/analysis.py     summary, categories, monthly, recurring, forecast
+app/roast.py        rule-driven roast lines + spender persona
+app/service.py      analyze_bytes(): parse -> categorize -> analyze -> roast
+app/cli.py          terminal output
+app/main.py         FastAPI: GET / (UI), GET /sample, POST /analyze, GET /health
+app/static/index.html  the web UI: one file, no build step, charts are inline SVG
+```
+
+## How the forecast works
+
+Monthly spend totals (partial first/last months dropped when 3+ full months remain). With 3+ months it averages a linear trend with the last-3-month mean; otherwise a plain mean. The response includes a range (one standard deviation) and a confidence label. It is a simple baseline, not a financial model.
+
+## Known limitations
+
+- PDF parsing only works for statements with real tables, not scanned images. Layouts vary by bank, so expect to add fixes per bank.
+- Money received from friends counts as income, which inflates the savings rate.
+- Categorization is keyword-based; unknown merchants fall into "Other UPI Payments" / "Other".
+- The unit tests cover parsing, categorizing, analysis and roast. The FastAPI routes themselves are only checked by hand.
+
+## Next steps
+
+1. Add FastAPI TestClient tests for the routes.
+2. PostgreSQL: save analyses per user, plus user-corrected categories so the categorizer learns.
+3. ML categorizer for unknown merchants (TF-IDF + logistic regression trained on corrections).
+4. Auth (JWT) and saved analyses.

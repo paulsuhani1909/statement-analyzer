@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+.vscode/
+.idea/
+
+# Real bank statements must never be committed. Keep them here:
+private/
+*.pdf
