@@ -1,6 +1,6 @@
 # Statement Analyzer
 
-Upload a bank / UPI statement (CSV or text-based PDF) and get:
+Upload a bank / UPI statement (CSV, Excel or text-based PDF) and get:
 
 - categorized spending (Food Delivery, Shopping, Transport, Subscriptions, ...)
 - monthly totals and savings rate
@@ -27,10 +27,26 @@ curl -F file=@sample_data/sample_statement.csv "http://127.0.0.1:8000/analyze?ro
 pytest
 ```
 
+## Using your own statement
+
+Download a CSV or Excel statement from your bank's net banking and upload it. The parser copes with the usual variations:
+header rows buried under account details, `Withdrawal (Dr)` / `Balance (INR )` style headers, amounts like `1,200.00 Dr`,
+comma / semicolon / tab separators, and statements listed newest-first.
+
+To check how your file was read without printing any transactions:
+
+```bash
+python scripts/inspect_statement.py path/to/your_statement.csv
+```
+
+It prints the column layout it found, counts, and a **balance check**: every row's balance should equal the previous
+balance plus its amount. A high match rate means debits and credits were read the right way round.
+Keep real statements out of git: `private/` and `*.pdf` are already in `.gitignore`.
+
 ## Layout
 
 ```
-app/parser.py       CSV/PDF -> normalized DataFrame (date, description, amount, balance)
+app/parser.py       CSV/Excel/PDF -> normalized DataFrame (date, description, amount, balance)
 app/categorizer.py  keyword rules with word-boundary matching -> (category, merchant)
 app/analysis.py     summary, categories, monthly, recurring, forecast
 app/roast.py        rule-driven roast lines + spender persona
@@ -46,7 +62,8 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 
 ## Known limitations
 
-- PDF parsing only works for statements with real tables, not scanned images. Layouts vary by bank, so expect to add fixes per bank.
+- PDF parsing only works for statements with real tables, not scanned images. Layouts vary by bank, so expect to add fixes per bank. CSV and Excel are the most reliable inputs.
+- Password-protected files are not supported; remove the password first.
 - Money received from friends counts as income, which inflates the savings rate.
 - Categorization is keyword-based; unknown merchants fall into "Other UPI Payments" / "Other".
 - The unit tests cover parsing, categorizing, analysis and roast. The FastAPI routes themselves are only checked by hand.
