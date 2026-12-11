@@ -8,3 +8,4 @@ openpyxl
 xlrd
 pytest
 httpx
+pypdf

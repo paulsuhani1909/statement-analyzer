@@ -61,6 +61,11 @@ h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -
 .catsel { font: inherit; font-size: .92rem; padding: .3rem .5rem; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--surface); color: var(--ink); max-width: 11rem; }
 .catsel:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
 .rm { color: var(--muted); font-weight: 500; }
+.pwrow { margin-top: 1.25rem; display: grid; gap: .6rem; max-width: 34em; }
+.pwrow input { font: inherit; padding: .6rem .9rem; border: 2px solid var(--ink); border-radius: 12px; background: var(--surface); color: var(--ink); }
+#csv { display: block; margin-top: 1rem; }
+.ex, .rs { font-size: .85rem; font-weight: 500; color: var(--muted); margin-left: .6rem; }
+.chip { display: inline-block; margin-right: .75rem; font-weight: 500; }
 .check { display: inline-flex; gap: .5rem; align-items: center; cursor: pointer; }
 .check input { width: 1.1rem; height: 1.1rem; accent-color: var(--pink); }
 #status { margin: 1rem 0 0; color: var(--muted); min-height: 1.5em; }
@@ -172,6 +177,10 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       <label class="check"><input type="checkbox" id="saveToggle"> Save to my history on this computer</label>
       <button class="linkbtn" id="openHistory" type="button" hidden>View saved history</button>
     </div>
+    <form id="pwrow" class="pwrow" hidden>
+      <label for="pdfpw">This PDF is password protected. Enter its password (it is only used to open the file here and is not stored).</label>
+      <span><input id="pdfpw" type="password" autocomplete="off"> <button class="btn" type="submit">Open PDF</button></span>
+    </form>
     <p id="status" role="status"></p>
   </section>
 
@@ -198,6 +207,10 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   const monthShort = s => ym(s).toLocaleDateString('en-IN', { month: 'short' });
   const monthLong = s => ym(s).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
+  /* payees the person has left out of every number (reset for each new statement) */
+  let excluded = [];
+  let lastFile = null;
+
   /* ---------- talking to the API ---------- */
   async function api(path, opts = {}) {
     let res;
@@ -213,6 +226,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   async function run(src, { roast, seed }) {
     const params = new URLSearchParams({ roast: String(roast) });
     if (seed != null) params.set('seed', String(seed));
+    excluded.forEach(n => params.append('exclude', n));
     let res;
     try {
       if (src.type === 'sample') {
@@ -222,6 +236,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       } else {
         const body = new FormData();
         body.append('file', src.file);
+        if ($('#pdfpw').value) body.append('password', $('#pdfpw').value);
         res = await fetch('/analyze?' + params, { method: 'POST', body });
       }
     } catch {
@@ -262,6 +277,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       if (src.type === 'file' && $('#saveToggle').checked) {
         const body = new FormData();
         body.append('file', src.file);
+        if ($('#pdfpw').value) body.append('password', $('#pdfpw').value);
         const saved = await api('/statements', { method: 'POST', body });
         note = saved.rows_added
           ? `Saved ${saved.rows_added} new transactions${saved.rows_skipped ? ` (${saved.rows_skipped} were already saved)` : ''}.`
@@ -274,8 +290,10 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       await render(data, src);
       view('results');
       if (keepY != null) window.scrollTo({ top: keepY });
+      $('#pwrow').hidden = true; $('#pdfpw').value = '';
     } catch (e) {
       showError(e.message);
+      if (src.type === 'file' && /password/i.test(e.message)) { lastFile = src; $('#pwrow').hidden = false; $('#pdfpw').focus(); }
     } finally {
       setBusy(false);
     }
@@ -393,7 +411,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
 
     const maxPayee = Math.max(1, ...report.top_merchants.map(m => m.total));
     const payees = report.top_merchants.length
-      ? `<ul class="rows">${report.top_merchants.map(m => `<li><span>${esc(m.merchant)}<span class="n">${m.count} ${m.count === 1 ? 'payment' : 'payments'}</span></span><span class="amt">${money(m.total)}</span><span class="bar"><i style="width:${(m.total / maxPayee * 100).toFixed(1)}%"></i></span></li>`).join('')}</ul>`
+      ? `<ul class="rows">${report.top_merchants.map(m => `<li><span>${esc(m.merchant)}<span class="n">${m.count} ${m.count === 1 ? 'payment' : 'payments'}<button class="linkbtn ex" data-name="${esc(m.merchant)}" type="button" title="Leave ${esc(m.merchant)} out of every number">Exclude</button></span></span><span class="amt">${money(m.total)}</span><span class="bar"><i style="width:${(m.total / maxPayee * 100).toFixed(1)}%"></i></span></li>`).join('')}</ul>`
       : `<p class="empty">No spending found in this statement.</p>`;
 
     const sa = report.set_aside;
@@ -412,6 +430,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         <span class="file">${esc(fileName)}</span>
         <span class="acts"><button class="btn" id="again" type="button"></button><button class="linkbtn" id="another" type="button">Analyze another statement</button></span>
       </div>
+      ${excluded.length ? `<p class="notebar exbar">Left out of every number: ${excluded.map(n => `<span class="chip">${esc(n)} <button class="linkbtn rs" data-name="${esc(n)}" type="button">Restore</button></span>`).join(' ')}</p>` : ''}
       ${note ? `<p class="notebar" role="status">${esc(note)}</p>` : ''}
       <div class="roast" id="roastBox"></div>
       <p class="summary">${summary}</p>
@@ -451,9 +470,17 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
           <tbody id="rows"></tbody>
         </table></div>
         <button class="btn" id="more" type="button">Show more</button>
+        <button class="linkbtn" id="csv" type="button">Download these transactions as CSV</button>
       </section>`;
 
     setRoast(roast);
+    $('#results').onclick = e => {
+      const ex = e.target.closest('.ex'), rs = e.target.closest('.rs');
+      if (!ex && !rs) return;
+      const name = (ex || rs).dataset.name;
+      excluded = ex ? [...new Set([...excluded, name])] : excluded.filter(n => n !== name);
+      go(src, { keepScroll: true });
+    };
     $('#again').onclick = async () => {
       hideError(); setBusy(true);
       try {
@@ -499,6 +526,16 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     $('#cat').addEventListener('change', e => { cat = e.target.value; shown = 50; draw(); });
     $('#more').addEventListener('click', () => { shown += 50; draw(); });
     draw();
+
+    $('#csv').addEventListener('click', () => {
+      const cell = v => '"' + String(v).replace(/"/g, '""') + '"';
+      const rows = [['Date', 'Payee', 'Category', 'Amount', 'Description'],
+        ...[...transactions].map(t => [t.date, t.merchant, t.category, t.amount, t.description])];
+      const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'categorized-transactions.csv';
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
+    });
 
     if (saved) {
       $('#rows').addEventListener('change', async e => {
@@ -546,11 +583,12 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   const pick = () => fileInput.click();
   drop.addEventListener('click', pick);
   drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-  fileInput.addEventListener('change', () => { if (fileInput.files[0]) go({ type: 'file', file: fileInput.files[0] }); });
+  fileInput.addEventListener('change', () => { if (fileInput.files[0]) { excluded = []; go({ type: 'file', file: fileInput.files[0] }); } });
   ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) go({ type: 'file', file: f }); });
-  $('#sample').addEventListener('click', () => go({ type: 'sample' }));
+  drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) { excluded = []; go({ type: 'file', file: f }); } });
+  $('#pwrow').addEventListener('submit', e => { e.preventDefault(); if (lastFile) go(lastFile); });
+  $('#sample').addEventListener('click', () => { excluded = []; go({ type: 'sample' }); });
 
   /* ---------- saved history ---------- */
   async function refreshHistoryLink() {

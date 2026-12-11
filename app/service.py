@@ -27,9 +27,22 @@ def _transactions(df: pd.DataFrame) -> list[dict]:
     return records
 
 
-def _build(df: pd.DataFrame, roast: bool, seed: int | None, include_transactions: bool) -> dict:
+def _drop_excluded(df: pd.DataFrame, exclude: list[str] | None) -> pd.DataFrame:
+    """Remove every transaction with a payee the user excluded (matched case-insensitively)."""
+    names = {e.strip().lower() for e in (exclude or []) if e and e.strip()}
+    if not names:
+        return df
+    kept = df[~df["merchant"].str.lower().isin(names)]
+    if kept.empty:
+        raise ValueError("Everything in this statement is excluded. Restore a payee to see results.")
+    return kept.reset_index(drop=True)
+
+
+def _build(df: pd.DataFrame, roast: bool, seed: int | None, include_transactions: bool,
+           exclude: list[str] | None = None) -> dict:
+    df = _drop_excluded(df, exclude)
     report = full_report(df)
-    result: dict = {"report": report}
+    result: dict = {"report": report, "excluded": sorted({e.strip() for e in (exclude or []) if e and e.strip()})}
     if include_transactions:
         result["transactions"] = _transactions(df)
     if roast:
@@ -43,25 +56,29 @@ def analyze_bytes(
     roast: bool = True,
     seed: int | None = None,
     include_transactions: bool = True,
+    exclude: list[str] | None = None,
+    password: str | None = None,
 ) -> dict:
-    """Analyze one statement without storing anything."""
-    df = add_categories(parse_statement(filename, content))
-    return _build(df, roast, seed, include_transactions)
+    """Analyze one statement without storing anything. `exclude` lists payee names to leave out;
+    `password` opens a protected PDF and is never stored."""
+    df = add_categories(parse_statement(filename, content, password))
+    return _build(df, roast, seed, include_transactions, exclude)
 
 
-def save_statement(store: Store, filename: str, content: bytes) -> dict:
+def save_statement(store: Store, filename: str, content: bytes, password: str | None = None) -> dict:
     """Parse a statement and add its new transactions to the saved history."""
-    df = add_categories(parse_statement(filename, content))
+    df = add_categories(parse_statement(filename, content, password))
     df = apply_rules(df, store.get_rules())
     return store.add_statement(filename, df)
 
 
-def history_result(store: Store, roast: bool = True, seed: int | None = None) -> dict:
+def history_result(store: Store, roast: bool = True, seed: int | None = None,
+                   exclude: list[str] | None = None) -> dict:
     """Analyze everything saved so far, across all statements."""
     df = store.load_transactions()
     if df.empty:
         raise LookupError("No statements saved yet. Upload one to get started.")
-    return _build(df, roast, seed, include_transactions=True)
+    return _build(df, roast, seed, include_transactions=True, exclude=exclude)
 
 
 def category_choices(store: Store) -> list[str]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -59,36 +59,46 @@ def health() -> dict:
 def sample(
     roast: bool = Query(True, description="Include roast mode commentary"),
     seed: int | None = Query(None, description="Seed for reproducible roast wording"),
+    exclude: list[str] = Query(default=[], description="Payee names to leave out of every number"),
 ) -> dict:
     """Analyze the bundled synthetic statement, so the UI can be tried without a real file."""
     if not SAMPLE_PATH.exists():
         raise HTTPException(status_code=404, detail="Sample statement missing. Run: python scripts/make_sample.py")
-    return analyze_bytes(SAMPLE_PATH.name, SAMPLE_PATH.read_bytes(), roast=roast, seed=seed)
+    try:
+        return analyze_bytes(SAMPLE_PATH.name, SAMPLE_PATH.read_bytes(), roast=roast, seed=seed, exclude=exclude)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/analyze")
 async def analyze(
     file: UploadFile = File(...),
+    password: str | None = Form(None, description="Password for a protected PDF (never stored)"),
     roast: bool = Query(True, description="Include roast mode commentary"),
     seed: int | None = Query(None, description="Seed for reproducible roast wording"),
     include_transactions: bool = Query(True, description="Include the categorized transaction list"),
+    exclude: list[str] = Query(default=[], description="Payee names to leave out of every number"),
 ) -> dict:
     """Analyze one statement. Nothing is stored."""
     content = await _read_upload(file)
     try:
         return analyze_bytes(
-            file.filename or "", content, roast=roast, seed=seed, include_transactions=include_transactions
+            file.filename or "", content, roast=roast, seed=seed, include_transactions=include_transactions,
+            exclude=exclude, password=password,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/statements")
-async def save(file: UploadFile = File(...)) -> dict:
+async def save(
+    file: UploadFile = File(...),
+    password: str | None = Form(None, description="Password for a protected PDF (never stored)"),
+) -> dict:
     """Save a statement to the history. Transactions that are already saved are skipped."""
     content = await _read_upload(file)
     try:
-        return save_statement(get_store(), file.filename or "", content)
+        return save_statement(get_store(), file.filename or "", content, password)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -97,12 +107,15 @@ async def save(file: UploadFile = File(...)) -> dict:
 def history(
     roast: bool = Query(True, description="Include roast mode commentary"),
     seed: int | None = Query(None, description="Seed for reproducible roast wording"),
+    exclude: list[str] = Query(default=[], description="Payee names to leave out of every number"),
 ) -> dict:
     """Analysis across everything saved so far."""
     try:
-        return history_result(get_store(), roast=roast, seed=seed)
+        return history_result(get_store(), roast=roast, seed=seed, exclude=exclude)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.delete("/history")

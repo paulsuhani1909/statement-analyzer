@@ -74,3 +74,22 @@ def test_password_protected_pdf():
     with pytest.raises(ValueError, match="password"):
         parse_pdf(locked, password="wrong")
     _check(parse_pdf(locked, password="secret123"))
+
+
+def test_service_passes_password_to_pdf_parser():
+    pypdf = pytest.importorskip("pypdf")
+    import io
+
+    from app.service import analyze_bytes
+
+    reader = pypdf.PdfReader(io.BytesIO(line_statement()))
+    writer = pypdf.PdfWriter()
+    for page in reader.pages:
+        writer.add_page(page)
+    writer.encrypt("pw1234")
+    buf = io.BytesIO()
+    writer.write(buf)
+    with pytest.raises(ValueError, match="password"):
+        analyze_bytes("s.pdf", buf.getvalue())
+    result = analyze_bytes("s.pdf", buf.getvalue(), password="pw1234")
+    assert result["report"]["summary"]["transactions"] == len(SAMPLE_ROWS)

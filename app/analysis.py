@@ -83,7 +83,7 @@ def monthly(df: pd.DataFrame) -> list[dict]:
     ]
 
 
-def top_merchants(df: pd.DataFrame, n: int = 5) -> list[dict]:
+def top_merchants(df: pd.DataFrame, n: int = 8) -> list[dict]:
     spend = _spend(df)
     if spend.empty:
         return []

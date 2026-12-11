@@ -1,5 +1,7 @@
 # Statement Analyzer
 
+![tests](https://github.com/paulsuhani1909/statement-analyzer/actions/workflows/tests.yml/badge.svg)
+
 Upload a bank / UPI statement (CSV, Excel or text-based PDF) and get:
 
 - categorized spending (Food Delivery, Shopping, Transport, Subscriptions, ...)
@@ -15,6 +17,14 @@ Everything is rule-based and runs locally. By default a statement is processed i
 ![Statement Analyzer results page, run on the made-up sample statement](docs/screenshot.png)
 
 _Screenshot uses the made-up sample statement in `sample_data/`._
+
+## Handy features
+
+- **Set aside:** very large one-off payments (fees, a laptop) and payments that someone paid back within a week are shown separately, so they do not distort your everyday spending or the forecast.
+- **Exclude a payee:** click Exclude next to a payee to leave them out of every number (useful for a shared account). Restore brings them back.
+- **Protected PDFs:** if a PDF needs a password, the page asks for it. It is used only to open the file and is never stored.
+- **CSV download:** save the categorized transactions to open in Excel or Sheets.
+- **People vs shops:** UPI payments to individuals are kept apart from payments to shops and services.
 
 ## Run it
 
