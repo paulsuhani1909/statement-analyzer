@@ -26,6 +26,25 @@ _Screenshot uses the made-up sample statement in `sample_data/`._
 - **CSV download:** save the categorized transactions to open in Excel or Sheets.
 - **People vs shops:** UPI payments to individuals are kept apart from payments to shops and services.
 
+## How it works
+
+```
+statement (CSV / Excel / PDF)
+  -> parser.py       find the header row, read columns, fix Dr/Cr signs, order by date
+  -> categorizer.py  pick the payee, match keyword rules -> category
+  -> analysis.py     set aside one-offs, totals, monthly, recurring, forecast
+  -> roast.py        turn the numbers into short commentary
+  -> JSON  ->  web page (inline SVG charts) or CLI
+```
+
+Design decisions worth knowing:
+
+- **Proving the parse is right.** Banks lay statements out differently, so the parser checks itself: each row's balance must equal the previous balance plus its amount. For PDFs it tries three ways of reading the page and keeps the one that reconciles best.
+- **Money is exact.** Saved transactions store integer paise, not floats, and de-duplicate on a hash so overlapping statements do not double count.
+- **Keywords match the payee only.** In a UPI line the trailing bank name (for example "Airtel Payments Bank") is ignored, otherwise every payment through that bank looks like a phone recharge.
+- **Honest totals.** The headline counts everything that left the account. Charts and the forecast use everyday spending, with large one-offs and paid-back items shown separately.
+- **Plain Python, no build step.** FastAPI serves one HTML file. SQLite (standard library) keeps the optional history. The tests run in seconds.
+
 ## Run it
 
 ```bash
@@ -78,14 +97,15 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 
 ## Known limitations
 
-- PDFs must contain real text (not a scan). The parser tries ruled tables, unruled tables and plain text lines, and keeps the reading whose running balance adds up. Password-protected PDFs need `--password` with the inspect script (or unlock them first). If a PDF has no opening balance, the direction of its first row is guessed from keywords. Layouts vary by bank; CSV and Excel are the most reliable inputs.
+- PDFs must contain real text (not a scan). The parser tries ruled tables, unruled tables and plain text lines, and keeps the reading whose running balance adds up. Password-protected PDFs are supported: the web page asks for the password, and the inspect script takes `--password`. If a PDF has no opening balance, the direction of its first row is guessed from keywords. Layouts vary by bank; CSV and Excel are the most reliable inputs.
 - Money received from friends counts as income, which inflates the savings rate.
 - Categorization is keyword-based; unknown merchants fall into "Other UPI Payments" / "Other".
-- The unit tests cover parsing, categorizing, analysis and roast. The FastAPI routes themselves are only checked by hand.
+- The unit tests cover parsing, categorizing, analysis, roast and saved history. The FastAPI routes themselves are only checked by hand.
+- Names that the bank misspells differently ("Velding" and "Vending") stay as two payees. Fix them with the category dropdown in saved history.
 
 ## Next steps
 
 1. Add FastAPI TestClient tests for the routes.
-2. PostgreSQL: save analyses per user, plus user-corrected categories so the categorizer learns.
+2. PostgreSQL instead of SQLite, with a user per saved history.
 3. ML categorizer for unknown merchants (TF-IDF + logistic regression trained on corrections).
-4. Auth (JWT) and saved analyses.
+4. Auth (JWT). The app has no login today, so run it on your own computer only.
