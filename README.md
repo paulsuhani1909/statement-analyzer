@@ -10,6 +10,10 @@ Upload a bank / UPI statement (CSV, Excel or text-based PDF) and get:
 
 Everything is rule-based and runs locally. The statement is processed in memory and never stored or logged.
 
+![Statement Analyzer results page, run on the made-up sample statement](docs/screenshot.png)
+
+_Screenshot uses the made-up sample statement in `sample_data/`._
+
 ## Run it
 
 ```bash
