@@ -109,3 +109,7 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 2. PostgreSQL instead of SQLite, with a user per saved history.
 3. ML categorizer for unknown merchants (TF-IDF + logistic regression trained on corrections).
 4. Auth (JWT). The app has no login today, so run it on your own computer only.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
