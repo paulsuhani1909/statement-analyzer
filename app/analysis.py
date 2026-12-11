@@ -10,6 +10,11 @@ import pandas as pd
 NON_RECURRING_CATEGORIES = {"Cash", "Other UPI Payments", "Other"}
 
 
+ONE_OFF_THRESHOLD = 20_000.0   # a single payment this large is "set aside" unless the payee repeats monthly
+PASS_THROUGH_MIN = 1_000.0     # smaller same-amount pairs are too likely to be coincidence
+PASS_THROUGH_DAYS = 3
+
+
 def _r(value, digits: int = 2) -> float:
     return round(float(value), digits)
 
@@ -189,14 +194,72 @@ def predict_next_month(df: pd.DataFrame) -> dict | None:
     }
 
 
+def flag_exceptional(df: pd.DataFrame) -> pd.Series:
+    """Label each row 'normal', 'pass_through' or 'one_off'.
+
+    pass_through: a payment and a receipt of the same amount within a few days (you paid for
+    something and a friend paid you back, or money went out and the same sum came in).
+    one_off: a single payment of ONE_OFF_THRESHOLD or more, unless that payee shows up in 3+
+    months (rent and similar are everyday spending).
+    """
+    kind = pd.Series("normal", index=df.index, dtype=object)
+    credit_idx = list(df.index[df["amount"] > 0])
+    used: set = set()
+    for i in df.index[df["amount"] < 0]:
+        amt = -df.at[i, "amount"]
+        if amt < PASS_THROUGH_MIN:
+            continue
+        for j in credit_idx:
+            if j in used or abs(df.at[j, "amount"] - amt) >= 0.01:
+                continue
+            if abs((df.at[j, "date"] - df.at[i, "date"]).days) <= PASS_THROUGH_DAYS:
+                kind[i] = kind[j] = "pass_through"
+                used.add(j)
+                break
+    months = df["date"].dt.to_period("M")
+    for i in df.index[(df["amount"] <= -ONE_OFF_THRESHOLD) & (kind == "normal")]:
+        merchant = df.at[i, "merchant"]
+        repeats = merchant != "Unknown" and months[df["merchant"] == merchant].nunique() >= 3
+        if not repeats:
+            kind[i] = "one_off"
+    return kind
+
+
+def exceptional_items(df: pd.DataFrame, kind: pd.Series) -> list[dict]:
+    rows = df[kind != "normal"]
+    return [
+        {
+            "date": r["date"].date().isoformat(),
+            "merchant": r["merchant"],
+            "amount": _r(r["amount"]),
+            "kind": kind[i],
+        }
+        for i, r in rows.iterrows()
+    ]
+
+
 def full_report(df: pd.DataFrame) -> dict:
-    return {
-        "summary": summary(df),
-        "categories": by_category(df),
-        "monthly": monthly(df),
-        "top_merchants": top_merchants(df),
-        "recurring": recurring(df),
-        "weekend_share_pct": weekend_share(df),
-        "small_transactions": small_transactions(df),
-        "prediction": predict_next_month(df),
+    """Everyday numbers exclude set-aside rows (one-off large payments and pay-and-reimbursed pairs)."""
+    kind = flag_exceptional(df)
+    everyday = df[kind == "normal"]
+    if everyday.empty:  # nothing but exceptional rows: report on everything rather than nothing
+        everyday, kind = df, pd.Series("normal", index=df.index, dtype=object)
+    set_aside = df[kind != "normal"]
+    report = {
+        "summary": summary(everyday),
+        "categories": by_category(everyday),
+        "monthly": monthly(everyday),
+        "top_merchants": top_merchants(everyday),
+        "recurring": recurring(everyday),
+        "weekend_share_pct": weekend_share(everyday),
+        "small_transactions": small_transactions(everyday),
+        "prediction": predict_next_month(everyday),
+        "set_aside": {
+            "count": int(len(set_aside)),
+            "spent": _r(-set_aside.loc[set_aside["amount"] < 0, "amount"].sum()),
+            "received": _r(set_aside.loc[set_aside["amount"] > 0, "amount"].sum()),
+            "items": exceptional_items(df, kind),
+        },
     }
+    report["summary"]["transactions"] = int(len(df))
+    return report

@@ -22,12 +22,13 @@ from app.parser import balance_check, parse_statement  # noqa: E402
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("path")
+    ap.add_argument("--password", help="password for a protected PDF (not stored or printed)")
     ap.add_argument("--show-unknown", action="store_true", help="list uncategorised payee names (private)")
     args = ap.parse_args()
 
     path = Path(args.path)
     try:
-        df = parse_statement(path.name, path.read_bytes())
+        df = parse_statement(path.name, path.read_bytes(), args.password)
     except (OSError, ValueError) as exc:
         print(f"FAILED to read the statement: {exc}")
         print("Share this message, plus the header row of your file (column names only).")

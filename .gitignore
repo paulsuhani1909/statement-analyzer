@@ -10,3 +10,8 @@ venv/
 # Real bank statements must never be committed. Keep them here:
 private/
 *.pdf
+
+# Saved statements live in this database. It holds real financial data: never commit it.
+data/
+*.db
+*.sqlite3

@@ -220,34 +220,154 @@ def parse_excel(content: bytes) -> pd.DataFrame:
     raise ValueError("Could not find a header row with date and description/narration columns.")
 
 
-def parse_pdf(content: bytes) -> pd.DataFrame:
-    """Best-effort PDF parsing for statements that contain real tables (not scans)."""
-    import pdfplumber  # imported lazily so CSV-only use does not need it
+# ---- PDF -------------------------------------------------------------------------------------
 
-    rows: list[list[str]] = []
-    with pdfplumber.open(io.BytesIO(content)) as pdf:
-        for page in pdf.pages:
-            for table in page.extract_tables():
-                for row in table:
-                    rows.append([("" if c is None else str(c).replace("\n", " ")) for c in row])
+_MONEY = r"-?\d[\d,]*\.\d{2}(?:\s?(?:Dr|Cr)\.?)?(?![\w.])"
+_MONEY_RE = re.compile(_MONEY, re.I)
+_DATE_PAT = (r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[ -][A-Za-z]{3,9}[ -,]*\d{2,4}|\d{4}-\d{2}-\d{2}")
+_LINE_DATE_RE = re.compile(rf"^\s*({_DATE_PAT})\b")
+_TRAIL_DATE_RE = re.compile(rf"\s+(?:{_DATE_PAT})\s*$")
+_TRAIL_REF_RE = re.compile(r"\s+\d{8,}\s*$")
+_OPENING_RE = re.compile(rf"opening\s+balance\D{{0,20}}({_MONEY})", re.I)
+_SKIP_LINE_RE = re.compile(
+    r"page\s+\d|statement\s+(of|period|date)|generated|total|closing balance|opening balance|"
+    r"narration|particulars|withdrawal|deposit|balance|date\b|ifsc|branch|customer|account",
+    re.I,
+)
+_CREDIT_WORDS = re.compile(r"\b(salary|stipend|interest|refund|cashback|reversal|deposit|credit)\b", re.I)
+
+
+def _money_value(token: str) -> tuple[float, str | None]:
+    tag = re.search(r"(dr|cr)\.?\s*$", token, re.I)
+    num = float(re.sub(r"(?i)(dr|cr)\.?\s*$", "", token).replace(",", "").strip())
+    return abs(num), (tag.group(1).lower() if tag else None)
+
+
+def _rows_from_lines(lines: list[str]) -> pd.DataFrame:
+    """Read statements printed as plain text lines: date, narration, amount, balance."""
+    opening = None
+    for ln in lines:
+        m = _OPENING_RE.search(ln)
+        if m:
+            opening = _money_value(m.group(1))[0]
+            break
+
+    rows: list[dict] = []
+    for ln in lines:
+        m = _LINE_DATE_RE.match(ln)
+        tokens = list(_MONEY_RE.finditer(ln))
+        if m and tokens:
+            bal_tok = tokens[-1] if len(tokens) >= 2 else None
+            amt_tok = tokens[-2] if len(tokens) >= 2 else tokens[-1]
+            desc = ln[m.end():amt_tok.start()].strip()
+            desc = _TRAIL_REF_RE.sub("", _TRAIL_DATE_RE.sub("", desc)).strip()
+            amount, amt_tag = _money_value(amt_tok.group(0))
+            rows.append({
+                "Date": m.group(1), "Narration": desc, "amt": amount, "tag": amt_tag,
+                "bal": _money_value(bal_tok.group(0))[0] if bal_tok else None,
+            })
+        elif rows and not m and not tokens and len(ln.strip()) < 80 and not _SKIP_LINE_RE.search(ln):
+            rows[-1]["Narration"] = (rows[-1]["Narration"] + " " + ln.strip()).strip()
     if not rows:
-        raise ValueError("No tables found in the PDF (scanned statements are not supported yet).")
+        raise ValueError("no transaction lines found")
 
+    dates = pd.to_datetime([r["Date"] for r in rows], dayfirst=True, errors="coerce", format="mixed")
+    if len(rows) > 1 and dates[0] > dates[-1]:  # newest first: walk oldest to newest
+        rows.reverse()
+
+    prev = opening
+    for r in rows:
+        sign = None
+        if prev is not None and r["bal"] is not None:
+            delta = r["bal"] - prev
+            if abs(abs(delta) - r["amt"]) < 0.01:
+                sign = 1 if delta > 0 else -1
+        if sign is None:
+            if r["tag"]:
+                sign = 1 if r["tag"] == "cr" else -1
+            else:
+                sign = 1 if _CREDIT_WORDS.search(r["Narration"]) else -1
+        r["Amount"] = sign * r["amt"]
+        prev = r["bal"] if r["bal"] is not None else prev
+    df = pd.DataFrame(rows)
+    df["Balance"] = df["bal"]
+    return df[["Date", "Narration", "Amount", "Balance"]]
+
+
+def _rows_from_tables(tables) -> pd.DataFrame:
+    rows: list[list[str]] = []
+    for table in tables:
+        for row in table:
+            rows.append([("" if c is None else str(c).replace("\n", " ")) for c in row])
     header_idx = next((i for i, r in enumerate(rows) if _is_header(r)), None)
     if header_idx is None:
-        raise ValueError("Could not find a header row in the PDF tables.")
+        raise ValueError("no header row in the PDF tables")
     header = rows[header_idx]
     width = len(header)
     body = [r[:width] + [""] * (width - len(r)) for r in rows[header_idx + 1:] if not _is_header(r)]
-    return normalize(pd.DataFrame(body, columns=header))
+    return pd.DataFrame(body, columns=header)
 
 
-def parse_statement(filename: str, content: bytes) -> pd.DataFrame:
+def _score(df: pd.DataFrame) -> float:
+    check = balance_check(df)
+    if check is None:
+        return 0.7  # cannot be verified, but better than something that fails the check
+    return check[0] / check[1] if check[1] else 0.7
+
+
+def parse_pdf(content: bytes, password: str | None = None) -> pd.DataFrame:
+    """Parse a text-based PDF statement. Tries several layouts and keeps the one whose
+    running balance adds up (see balance_check). Scanned (image-only) PDFs are not supported."""
+    import pdfplumber  # imported lazily so CSV-only use does not need it
+
+    try:
+        pdf = pdfplumber.open(io.BytesIO(content), password=password)
+    except Exception as exc:  # pdfminer raises several unrelated types here
+        if "password" in repr(exc).lower():
+            hint = "The password you gave is wrong." if password else "Remove the password and try again."
+            raise ValueError(f"This PDF is password protected. {hint}") from None
+        raise ValueError("Could not open this PDF. Try downloading it again, or use CSV/Excel.") from None
+
+    with pdf:
+        pages = list(pdf.pages)
+        texts = [(p.extract_text() or "") for p in pages]
+        if not any(t.strip() for t in texts):
+            raise ValueError("This PDF has no readable text (it looks like a scan). "
+                             "Download the CSV/Excel version from net banking instead.")
+
+        attempts = [
+            ("ruled tables", lambda: _rows_from_tables(t for p in pages for t in p.extract_tables())),
+            ("text tables", lambda: _rows_from_tables(
+                t for p in pages for t in p.extract_tables(
+                    {"vertical_strategy": "text", "horizontal_strategy": "text"}))),
+            ("text lines", lambda: _rows_from_lines([ln for t in texts for ln in t.splitlines()])),
+        ]
+        best: tuple[float, pd.DataFrame] | None = None
+        for _name, build in attempts:
+            try:
+                df = normalize(build())
+            except (ValueError, KeyError):
+                continue
+            score = _score(df)
+            if best is None or score > best[0]:
+                best = (score, df)
+            if score >= 0.9:
+                break
+
+    if best is None:
+        raise ValueError("Could not find transactions in this PDF. Try the CSV/Excel download instead.")
+    if best[0] < 0.5:
+        raise ValueError("Read this PDF, but the balances do not add up, so the amounts may be wrong. "
+                         "Try the CSV/Excel download instead.")
+    return best[1]
+
+
+def parse_statement(filename: str, content: bytes, password: str | None = None) -> pd.DataFrame:
     ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
     if ext == "csv":
         return parse_csv(content)
     if ext in ("xlsx", "xls"):
         return parse_excel(content)
     if ext == "pdf":
-        return parse_pdf(content)
+        return parse_pdf(content, password)
     raise ValueError(f"Unsupported file type '.{ext}'. Upload a .csv, .xlsx or .pdf statement.")

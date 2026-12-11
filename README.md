@@ -62,8 +62,7 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 
 ## Known limitations
 
-- PDF parsing only works for statements with real tables, not scanned images. Layouts vary by bank, so expect to add fixes per bank. CSV and Excel are the most reliable inputs.
-- Password-protected files are not supported; remove the password first.
+- PDFs must contain real text (not a scan). The parser tries ruled tables, unruled tables and plain text lines, and keeps the reading whose running balance adds up. Password-protected PDFs need `--password` with the inspect script (or unlock them first). If a PDF has no opening balance, the direction of its first row is guessed from keywords. Layouts vary by bank; CSV and Excel are the most reliable inputs.
 - Money received from friends counts as income, which inflates the savings rate.
 - Categorization is keyword-based; unknown merchants fall into "Other UPI Payments" / "Other".
 - The unit tests cover parsing, categorizing, analysis and roast. The FastAPI routes themselves are only checked by hand.

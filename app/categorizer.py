@@ -90,6 +90,13 @@ def classify(description: str, amount: float) -> tuple[str, str]:
     return ("Received via UPI" if is_upi else "Other Income"), merchant
 
 
+def all_categories() -> list[str]:
+    """Every category the rules can produce, for the correction dropdown."""
+    spend = [c for c, _ in _SPEND_RULES] + ["Other UPI Payments", "Other"]
+    income = [c for c, _ in _INCOME_RULES] + ["Received via UPI", "Other Income"]
+    return spend + income
+
+
 def add_categories(df: pd.DataFrame) -> pd.DataFrame:
     pairs = [classify(d, a) for d, a in zip(df["description"], df["amount"])]
     out = df.copy()

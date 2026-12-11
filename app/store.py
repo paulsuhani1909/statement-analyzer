@@ -1,0 +1,223 @@
+"""SQLite storage for saved statements, with de-duplication and category corrections.
+
+Money is stored as integer paise so sums are exact. The database file lives in data/statements.db
+(override with the STATEMENTS_DB environment variable, or pass ":memory:" in tests).
+
+Tables
+    uploads          one row per statement file that added something
+    transactions     every saved transaction; unique dedupe_key stops the same row being saved twice
+    category_rules   "this payee is always category X", created when you correct a category
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "statements.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS uploads (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename      TEXT    NOT NULL,
+    uploaded_at   TEXT    NOT NULL,
+    rows_in_file  INTEGER NOT NULL,
+    rows_added    INTEGER NOT NULL,
+    rows_skipped  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transactions (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    upload_id      INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+    dedupe_key     TEXT    NOT NULL UNIQUE,
+    date           TEXT    NOT NULL,
+    description    TEXT    NOT NULL,
+    merchant       TEXT    NOT NULL,
+    payee_key      TEXT    NOT NULL,
+    category       TEXT    NOT NULL,
+    amount_paise   INTEGER NOT NULL,
+    balance_paise  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_txn_date  ON transactions(date);
+CREATE INDEX IF NOT EXISTS idx_txn_payee ON transactions(payee_key);
+CREATE INDEX IF NOT EXISTS idx_txn_upload ON transactions(upload_id);
+CREATE TABLE IF NOT EXISTS category_rules (
+    payee_key  TEXT PRIMARY KEY,
+    merchant   TEXT NOT NULL,
+    category   TEXT NOT NULL
+);
+"""
+
+
+def _paise(value: float) -> int:
+    return int(round(float(value) * 100))
+
+
+def payee_key(merchant: str, amount: float) -> str:
+    """Rules are per payee and per direction, so fixing what you paid Rahul does not touch what Rahul paid you."""
+    return f"{merchant.strip().lower()}|{'in' if amount > 0 else 'out'}"
+
+
+def _dedupe_keys(df: pd.DataFrame) -> list[str]:
+    """One key per row. Identical rows inside one file get an occurrence number, so two genuine
+    payments of the same amount on the same day are both kept, and re-uploading the file adds nothing."""
+    seen: dict[str, int] = {}
+    keys = []
+    for row in df.itertuples(index=False):
+        balance = "" if pd.isna(row.balance) else str(_paise(row.balance))
+        base = f"{row.date.date().isoformat()}|{row.description}|{_paise(row.amount)}|{balance}"
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        keys.append(hashlib.sha1(f"{base}|{n}".encode()).hexdigest())
+    return keys
+
+
+def apply_rules(df: pd.DataFrame, rules: dict[str, str]) -> pd.DataFrame:
+    """Override the keyword-based category with the user's saved corrections."""
+    if not rules or df.empty:
+        return df
+    out = df.copy()
+    keys = [payee_key(m, a) for m, a in zip(out["merchant"], out["amount"])]
+    out["category"] = [rules.get(k, c) for k, c in zip(keys, out["category"])]
+    return out
+
+
+class Store:
+    def __init__(self, path: str | os.PathLike | None = None):
+        self.path = str(path or os.environ.get("STATEMENTS_DB") or DEFAULT_DB)
+        self._shared: sqlite3.Connection | None = None
+        if self.path == ":memory:":
+            self._shared = sqlite3.connect(":memory:", check_same_thread=False)
+        else:
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        with self._conn() as conn:
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def _conn(self):
+        conn = self._shared or sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            if self._shared is None:
+                conn.close()
+
+    # ---- writing ----------------------------------------------------------------------------
+
+    def add_statement(self, filename: str, df: pd.DataFrame) -> dict:
+        """Save new rows from a categorized statement. Rows already saved are skipped.
+
+        If nothing new was added, no upload record is kept and upload_id is None.
+        """
+        keys = _dedupe_keys(df)
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._conn() as conn:
+            upload_id = conn.execute(
+                "INSERT INTO uploads (filename, uploaded_at, rows_in_file, rows_added, rows_skipped) "
+                "VALUES (?, ?, ?, 0, 0)",
+                (filename, now, len(df)),
+            ).lastrowid
+            added = 0
+            for key, row in zip(keys, df.itertuples(index=False)):
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO transactions (upload_id, dedupe_key, date, description, merchant, "
+                    "payee_key, category, amount_paise, balance_paise) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        upload_id, key, row.date.date().isoformat(), row.description, row.merchant,
+                        payee_key(row.merchant, row.amount), row.category, _paise(row.amount),
+                        None if pd.isna(row.balance) else _paise(row.balance),
+                    ),
+                )
+                added += cur.rowcount
+            skipped = len(df) - added
+            if added:
+                conn.execute("UPDATE uploads SET rows_added=?, rows_skipped=? WHERE id=?", (added, skipped, upload_id))
+            else:
+                conn.execute("DELETE FROM uploads WHERE id=?", (upload_id,))
+                upload_id = None
+        return {
+            "upload_id": upload_id, "filename": filename, "rows_in_file": len(df),
+            "rows_added": added, "rows_skipped": skipped,
+        }
+
+    def set_category(self, txn_id: int, category: str, apply_to_payee: bool = True) -> dict:
+        """Correct a category. By default it applies to every payment to the same payee, and to future uploads."""
+        category = category.strip()
+        if not category:
+            raise ValueError("Category cannot be empty.")
+        with self._conn() as conn:
+            row = conn.execute("SELECT merchant, payee_key FROM transactions WHERE id=?", (txn_id,)).fetchone()
+            if row is None:
+                raise LookupError("Transaction not found.")
+            merchant, key = row["merchant"], row["payee_key"]
+            # "Unknown" is not one payee, so never fan a correction out across it.
+            applied = apply_to_payee and merchant.strip().lower() != "unknown"
+            if applied:
+                n = conn.execute("UPDATE transactions SET category=? WHERE payee_key=?", (category, key)).rowcount
+                conn.execute(
+                    "INSERT INTO category_rules (payee_key, merchant, category) VALUES (?,?,?) "
+                    "ON CONFLICT(payee_key) DO UPDATE SET merchant=excluded.merchant, category=excluded.category",
+                    (key, merchant, category),
+                )
+            else:
+                n = conn.execute("UPDATE transactions SET category=? WHERE id=?", (category, txn_id)).rowcount
+        return {"updated": n, "payee": merchant, "category": category, "applied_to_payee": applied}
+
+    def delete_upload(self, upload_id: int) -> int:
+        """Remove a statement and the transactions it added. Returns how many transactions went."""
+        with self._conn() as conn:
+            if conn.execute("SELECT 1 FROM uploads WHERE id=?", (upload_id,)).fetchone() is None:
+                raise LookupError("Upload not found.")
+            n = conn.execute("SELECT COUNT(*) FROM transactions WHERE upload_id=?", (upload_id,)).fetchone()[0]
+            conn.execute("DELETE FROM uploads WHERE id=?", (upload_id,))
+        return int(n)
+
+    def clear_all(self) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM transactions")
+            conn.execute("DELETE FROM uploads")
+            conn.execute("DELETE FROM category_rules")
+
+    # ---- reading ----------------------------------------------------------------------------
+
+    def load_transactions(self) -> pd.DataFrame:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT id, date, description, merchant, category, amount_paise, balance_paise "
+                "FROM transactions ORDER BY date, id"
+            ).fetchall()
+        df = pd.DataFrame(
+            [tuple(r) for r in rows],
+            columns=["id", "date", "description", "merchant", "category", "amount_paise", "balance_paise"],
+        )
+        df["date"] = pd.to_datetime(df["date"])
+        df["amount"] = df.pop("amount_paise").astype(float) / 100
+        df["balance"] = df.pop("balance_paise").astype(float) / 100
+        return df
+
+    def list_uploads(self) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT u.id, u.filename, u.uploaded_at, u.rows_in_file, u.rows_added, u.rows_skipped, "
+                "(SELECT COUNT(*) FROM transactions t WHERE t.upload_id = u.id) AS transactions "
+                "FROM uploads u ORDER BY u.id DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_rules(self) -> dict[str, str]:
+        with self._conn() as conn:
+            return {r["payee_key"]: r["category"] for r in conn.execute("SELECT payee_key, category FROM category_rules")}
+
+    def custom_categories(self) -> list[str]:
+        with self._conn() as conn:
+            return [r[0] for r in conn.execute("SELECT DISTINCT category FROM transactions ORDER BY category")]

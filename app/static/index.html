@@ -345,6 +345,15 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       ? `<ul class="rows">${report.top_merchants.map(m => `<li><span>${esc(m.merchant)}<span class="n">${m.count} ${m.count === 1 ? 'payment' : 'payments'}</span></span><span class="amt">${money(m.total)}</span><span class="bar"><i style="width:${(m.total / maxPayee * 100).toFixed(1)}%"></i></span></li>`).join('')}</ul>`
       : `<p class="empty">No spending found in this statement.</p>`;
 
+    const sa = report.set_aside;
+    const kindLabel = { one_off: 'one large payment', pass_through: 'paid and paid back' };
+    const setAside = sa && sa.count
+      ? `<section class="block"><h2 class="sec">Set aside</h2>
+          <p class="fnote">${sa.count} ${sa.count === 1 ? 'transaction was' : 'transactions were'} left out of the totals, forecast and roast so they do not distort your everyday spending: ${money(sa.spent)} out and ${money(sa.received)} in.</p>
+          <ul class="rows">${sa.items.map(t => `<li><span>${esc(t.merchant)}<span class="n">${fmtDate(t.date)}, ${kindLabel[t.kind]}</span></span><span class="amt">${t.amount < 0 ? '−' : '+'}${money(Math.abs(t.amount))}</span></li>`).join('')}</ul>
+        </section>`
+      : '';
+
     const allCats = [...new Set(transactions.map(t => t.category))].sort();
 
     $('#results').innerHTML = `
@@ -365,6 +374,8 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         <div class="chart-wrap">${monthChart(report.monthly, p)}</div>
         ${forecast}
       </section>
+
+      ${setAside}
 
       <div class="block pair">
         <section><h2 class="sec">Repeats every month</h2>${recurring}</section>
