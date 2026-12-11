@@ -29,3 +29,28 @@ def test_income_rules():
 
 def test_atm_cash():
     assert classify("ATM WDL-CASH-123456", -2000) == ("Cash", "ATM Cash")
+
+
+def test_bank_name_at_end_of_upi_line_is_not_the_payee():
+    category, merchant = classify("UPI/P2M/670469492533/The Case Company /Pay Vi/AIRTEL PAYMENTS BANK", -169.8)
+    assert category == "Other Shops (UPI)"
+    assert merchant == "The Case Company"
+
+
+def test_p2m_keyword_in_payee_still_matches():
+    assert classify("UPI/P2M/628294873228/ZEPTO MARKETPLACE PRI/UPI/AXIS BANK ABR", -240.0)[0] == "Groceries"
+
+
+def test_p2a_person_stays_other_upi_payments():
+    assert classify("UPI/P2A/619044219084/RAVI SHANKAR JHA /UPI/HDFC BANK LTD", -50.0)[0] == "Other UPI Payments"
+
+
+def test_truncated_names_are_merged_only_when_unique():
+    import pandas as pd
+    from app.categorizer import add_categories
+    rows = ["UPI/P2A/1/ABHIMANU SHITAL BAGAL/UPI/HDFC", "UPI/P2A/2/ABHIMANU /HDFC/UPI/",
+            "UPI/P2A/3/KALASH RIDDESH BORKAR/UPI/SBI", "UPI/P2A/4/KALASH RIDDESH SHARMA/UPI/SBI",
+            "UPI/P2A/5/KALASH RIDDESH /UPI/SBI"]
+    df = add_categories(pd.DataFrame({"description": rows, "amount": [-1.0] * 5}))
+    assert list(df["merchant"][:2]) == ["Abhimanu Shital Bagal"] * 2
+    assert df["merchant"][4] == "Kalash Riddesh"  # two longer candidates: left alone

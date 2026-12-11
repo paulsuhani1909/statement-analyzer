@@ -57,6 +57,10 @@ h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -
 .drop.over { border-color: var(--pink); }
 .busy .drop { opacity: .55; pointer-events: none; }
 .intake-actions { display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; align-items: center; margin-top: 1.25rem; }
+.notebar { margin: 0 0 1.25rem; padding: .7rem 1rem; border-left: 4px solid var(--pink); background: rgba(216, 27, 96, .08); font-weight: 600; }
+.catsel { font: inherit; font-size: .92rem; padding: .3rem .5rem; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--surface); color: var(--ink); max-width: 11rem; }
+.catsel:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+.rm { color: var(--muted); font-weight: 500; }
 .check { display: inline-flex; gap: .5rem; align-items: center; cursor: pointer; }
 .check input { width: 1.1rem; height: 1.1rem; accent-color: var(--pink); }
 #status { margin: 1rem 0 0; color: var(--muted); min-height: 1.5em; }
@@ -147,7 +151,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
 <header class="top">
   <div class="wrap">
     <span class="mark">Statement Analyzer</span>
-    <span class="privacy">Your file is read in memory and never stored.</span>
+    <span class="privacy" id="privacy">Your file is read in memory and not stored unless you choose to save it.</span>
   </div>
 </header>
 
@@ -165,6 +169,8 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     <div class="intake-actions">
       <button class="linkbtn" id="sample" type="button">Try the sample statement</button>
       <label class="check"><input type="checkbox" id="roastToggle" checked> Include roast mode</label>
+      <label class="check"><input type="checkbox" id="saveToggle"> Save to my history on this computer</label>
+      <button class="linkbtn" id="openHistory" type="button" hidden>View saved history</button>
     </div>
     <p id="status" role="status"></p>
   </section>
@@ -193,6 +199,17 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   const monthLong = s => ym(s).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
   /* ---------- talking to the API ---------- */
+  async function api(path, opts = {}) {
+    let res;
+    try { res = await fetch(path, opts); }
+    catch { throw new Error("Can't reach the server. Check that uvicorn is still running."); }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data && typeof data.detail === 'string' ? data.detail : 'Something went wrong (error ' + res.status + ').');
+    }
+    return data;
+  }
+
   async function run(src, { roast, seed }) {
     const params = new URLSearchParams({ roast: String(roast) });
     if (seed != null) params.set('seed', String(seed));
@@ -200,6 +217,8 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     try {
       if (src.type === 'sample') {
         res = await fetch('/sample?' + params);
+      } else if (src.type === 'history') {
+        res = await fetch('/history?' + params);
       } else {
         const body = new FormData();
         body.append('file', src.file);
@@ -239,9 +258,22 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     hideError();
     setBusy(true);
     try {
+      let note = null;
+      if (src.type === 'file' && $('#saveToggle').checked) {
+        const body = new FormData();
+        body.append('file', src.file);
+        const saved = await api('/statements', { method: 'POST', body });
+        note = saved.rows_added
+          ? `Saved ${saved.rows_added} new transactions${saved.rows_skipped ? ` (${saved.rows_skipped} were already saved)` : ''}.`
+          : 'Every transaction in this file was already saved, so nothing was added.';
+        src = { type: 'history' };
+      }
       const data = await run(src, { roast, seed: opts.seed ?? null });
-      render(data, src);
+      data.note = note || opts.note || null;
+      const keepY = opts.keepScroll ? window.scrollY : null;
+      await render(data, src);
       view('results');
+      if (keepY != null) window.scrollTo({ top: keepY });
     } catch (e) {
       showError(e.message);
     } finally {
@@ -304,22 +336,41 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     return `<h2 class="persona">${esc(roast.persona)}</h2>` + roast.lines.map(l => `<p>${esc(l)}</p>`).join('');
   }
 
-  function render({ report, transactions, roast }, src) {
+  async function render({ report, transactions, roast, note }, src) {
+    const saved = src.type === 'history';
+    let choices = [], uploads = [];
+    if (saved) {
+      [choices, uploads] = await Promise.all([
+        api('/categories').then(d => d.categories),
+        api('/uploads').then(d => d.uploads),
+      ]);
+    }
     const s = report.summary;
     const cats = report.categories;
     const colors = new Map(cats.map((c, i) => [
       c.category,
-      c.category === 'Other UPI Payments' ? '#7E9A90' : c.category === 'Other' ? '#B7CCC4' : PALETTE[i % PALETTE.length],
+      c.category === 'Other UPI Payments' ? '#7E9A90' : c.category === 'Other Shops (UPI)' ? '#A3BDB3' : c.category === 'Other' ? '#B7CCC4' : PALETTE[i % PALETTE.length],
     ]));
-    const fileName = src.type === 'sample' ? 'Sample statement (made-up data)' : src.file.name;
+    const fileName = src.type === 'sample' ? 'Sample statement (made-up data)'
+      : saved ? 'Saved history' : src.file.name;
 
+    const sa0 = report.set_aside;
+    const allSpent = s.all_spent ?? s.total_spent, allRecv = s.all_received ?? s.total_received;
     let tail = '.';
     if (s.savings_rate != null) {
       tail = s.savings_rate >= 0
         ? `, so you kept ${Math.round(s.savings_rate)}% of what came in.`
         : `, so you spent ${money(-s.net)} more than came in.`;
     }
-    const summary = `Between ${fmtDate(s.period_start)} and ${fmtDate(s.period_end)} you spent <b>${money(s.total_spent)}</b> and received <b>${money(s.total_received)}</b>${tail}`;
+    let summary = `Between ${fmtDate(s.period_start)} and ${fmtDate(s.period_end)} you spent <b>${money(allSpent)}</b> and received <b>${money(allRecv)}</b>${tail}`;
+    if (sa0 && sa0.count) {
+      summary += ` Of what you spent, ${money(sa0.spent)} was large one-off payments or money that was paid back, which leaves <b>${money(s.total_spent)}</b> of everyday spending. The charts and the forecast use that everyday figure.`;
+    }
+
+    const ppl = cats.find(c => c.category === 'Other UPI Payments');
+    if (ppl && s.total_spent > 0 && ppl.total / s.total_spent >= 0.5) {
+      summary += ` ${money(ppl.total)} of that everyday spending (${Math.round(ppl.total / s.total_spent * 100)}%) went to individuals over UPI, such as friends, family and splits, so only ${money(s.total_spent - ppl.total)} went to shops and services.`;
+    }
 
     const strip = cats.map((c, i) =>
       `<i data-i="${i}" style="flex:${c.total} 1 0;background:${colors.get(c.category)}" title="${esc(c.category)}: ${money(c.total)} (${c.share}%)"></i>`).join('');
@@ -361,6 +412,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         <span class="file">${esc(fileName)}</span>
         <span class="acts"><button class="btn" id="again" type="button"></button><button class="linkbtn" id="another" type="button">Analyze another statement</button></span>
       </div>
+      ${note ? `<p class="notebar" role="status">${esc(note)}</p>` : ''}
       <div class="roast" id="roastBox"></div>
       <p class="summary">${summary}</p>
 
@@ -381,6 +433,12 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         <section><h2 class="sec">Repeats every month</h2>${recurring}</section>
         <section><h2 class="sec">Biggest payees</h2>${payees}</section>
       </div>
+
+      ${saved ? `<section class="block"><h2 class="sec">Saved statements</h2>
+        <ul class="rows">${uploads.map(u => `<li><span>${esc(u.filename)}<span class="n">${u.transactions} transactions, saved ${esc(u.uploaded_at.slice(0, 10))}</span></span><button class="linkbtn rm" data-id="${u.id}" type="button">Remove</button></li>`).join('')}</ul>
+        <p class="fnote">Stored only in a file on this computer (<code>data/statements.db</code>). Change any category below and it applies to every payment to that payee, including future uploads.</p>
+        <button class="linkbtn" id="wipe" type="button">Delete all saved data</button>
+      </section>` : ''}
 
       <section class="block"><h2 class="sec">Every transaction</h2>
         <div class="tools">
@@ -403,7 +461,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         setRoast(next.roast);
       } catch (e) { showError(e.message); } finally { setBusy(false); }
     };
-    $('#another').onclick = () => { hideError(); $('#file').value = ''; view('intake'); };
+    $('#another').onclick = () => { hideError(); $('#file').value = ''; refreshHistoryLink(); view('intake'); };
 
     /* hover and focus link the strip and the legend */
     const stripEl = $('#strip');
@@ -429,7 +487,9 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       $('#rows').innerHTML = f.slice(0, shown).map(t => `<tr>
         <td class="date">${fmtShort(t.date)}</td>
         <td title="${esc(t.description)}">${esc(t.merchant)}<span class="catline"><span class="dot" style="background:${colors.get(t.category) || '#B7CCC4'}"></span>${esc(t.category)}</span></td>
-        <td><span class="dot" style="background:${colors.get(t.category) || '#B7CCC4'}"></span>${esc(t.category)}</td>
+        <td>${saved && t.id != null
+          ? `<select class="catsel" data-id="${t.id}" aria-label="Category for ${esc(t.merchant)}">${(choices.includes(t.category) ? choices : [t.category, ...choices]).map(c => `<option${c === t.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`
+          : `<span class="dot" style="background:${colors.get(t.category) || '#B7CCC4'}"></span>${esc(t.category)}`}</td>
         <td class="r amt${t.amount > 0 ? ' cr' : ''}">${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</td></tr>`).join('')
         || '<tr><td colspan="4" class="none">No transactions match. Clear the search or pick another category.</td></tr>';
       $('#count').textContent = `Showing ${Math.min(shown, f.length)} of ${f.length}`;
@@ -439,6 +499,41 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     $('#cat').addEventListener('change', e => { cat = e.target.value; shown = 50; draw(); });
     $('#more').addEventListener('click', () => { shown += 50; draw(); });
     draw();
+
+    if (saved) {
+      $('#rows').addEventListener('change', async e => {
+        const sel = e.target.closest('.catsel');
+        if (!sel) return;
+        hideError(); setBusy(true);
+        try {
+          const r = await api('/transactions/' + sel.dataset.id + '/category', {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category: sel.value, apply_to_payee: true }),
+          });
+          setBusy(false);
+          await go({ type: 'history' }, { keepScroll: true,
+            note: `Updated ${r.updated} ${r.updated === 1 ? 'payment' : 'payments'} to ${sel.value}.` });
+        } catch (err) { setBusy(false); showError(err.message); }
+      });
+      document.querySelectorAll('.rm').forEach(b => b.addEventListener('click', async () => {
+        if (!confirm('Remove this statement and its transactions from your history?')) return;
+        hideError(); setBusy(true);
+        try {
+          await api('/uploads/' + b.dataset.id, { method: 'DELETE' });
+          setBusy(false);
+          await openHistory('Statement removed.');
+        } catch (err) { setBusy(false); showError(err.message); }
+      }));
+      $('#wipe').addEventListener('click', async () => {
+        if (!confirm('Delete everything saved on this computer? This cannot be undone.')) return;
+        hideError(); setBusy(true);
+        try {
+          await api('/history', { method: 'DELETE' });
+          setBusy(false);
+          $('#file').value = ''; refreshHistoryLink(); view('intake');
+        } catch (err) { setBusy(false); showError(err.message); }
+      });
+    }
   }
 
   function setRoast(roast) {
@@ -456,6 +551,23 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
   drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) go({ type: 'file', file: f }); });
   $('#sample').addEventListener('click', () => go({ type: 'sample' }));
+
+  /* ---------- saved history ---------- */
+  async function refreshHistoryLink() {
+    try {
+      const { uploads } = await api('/uploads');
+      $('#openHistory').hidden = !uploads.length;
+    } catch { $('#openHistory').hidden = true; }
+  }
+  async function openHistory(note) {
+    try {
+      const { uploads } = await api('/uploads');
+      if (!uploads.length) { refreshHistoryLink(); view('intake'); return; }
+    } catch (e) { showError(e.message); return; }
+    await go({ type: 'history' }, { note: typeof note === 'string' ? note : null });
+  }
+  $('#openHistory').addEventListener('click', () => openHistory());
+  refreshHistoryLink();
 })();
 </script>
 </body>

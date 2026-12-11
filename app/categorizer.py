@@ -73,9 +73,19 @@ def _extract_merchant(description: str) -> str:
     return "Unknown"
 
 
+_UPI_LINE = re.compile(r"^\s*UPI/(P2[AM])/\d+/([^/]*)", re.I)
+
+
+def _keyword_text(description: str) -> str:
+    """Text the keyword rules may look at. In 'UPI/P2M/<ref>/<payee>/<handle>/<bank>' only the payee
+    counts: the trailing bank or app name (Airtel Payments Bank, Paytm, ...) says nothing about the shop."""
+    m = _UPI_LINE.match(description)
+    return _clean(m.group(2)) if m else _clean(description)
+
+
 def classify(description: str, amount: float) -> tuple[str, str]:
     """Return (category, merchant) for one transaction."""
-    clean = _clean(description)
+    clean = _keyword_text(description)
     rules = _SPEND if amount < 0 else _INCOME
     for category, pattern in rules:
         match = pattern.search(clean)
@@ -84,22 +94,42 @@ def classify(description: str, amount: float) -> tuple[str, str]:
             return category, merchant
 
     merchant = _extract_merchant(description)
-    is_upi = bool(re.search(r"\bUPI\b", clean))
+    m = _UPI_LINE.match(description)
+    is_upi = bool(m) or bool(re.search(r"\bUPI\b", _clean(description)))
     if amount < 0:
+        if m and m.group(1).upper() == "P2M":  # paid a shop or business, not a person
+            return "Other Shops (UPI)", merchant
         return ("Other UPI Payments" if is_upi else "Other"), merchant
     return ("Received via UPI" if is_upi else "Other Income"), merchant
 
 
 def all_categories() -> list[str]:
     """Every category the rules can produce, for the correction dropdown."""
-    spend = [c for c, _ in _SPEND_RULES] + ["Other UPI Payments", "Other"]
+    spend = [c for c, _ in _SPEND_RULES] + ["Other UPI Payments", "Other Shops (UPI)", "Other"]
     income = [c for c, _ in _INCOME_RULES] + ["Received via UPI", "Other Income"]
     return spend + income
+
+
+_FALLBACK_CATEGORIES = {"Other UPI Payments", "Other Shops (UPI)", "Other", "Received via UPI", "Other Income"}
+
+
+def _merge_truncated_names(merchants: list[str], categories: list[str]) -> list[str]:
+    """UPI narrations cut long names, so one person shows up as 'Abhimanu' and 'Abhimanu Shital Bagal'.
+    Map a name onto the longer name that begins with it, but only when exactly one such longer name exists."""
+    names = {m for m, c in zip(merchants, categories) if c in _FALLBACK_CATEGORIES and m != "Unknown"}
+    mapping = {}
+    for short in names:
+        if len(short) < 6:
+            continue
+        longer = [n for n in names if n != short and n.lower().startswith(short.lower())]
+        if len(longer) == 1:
+            mapping[short] = longer[0]
+    return [mapping.get(m, m) if c in _FALLBACK_CATEGORIES else m for m, c in zip(merchants, categories)]
 
 
 def add_categories(df: pd.DataFrame) -> pd.DataFrame:
     pairs = [classify(d, a) for d, a in zip(df["description"], df["amount"])]
     out = df.copy()
     out["category"] = [p[0] for p in pairs]
-    out["merchant"] = [p[1] for p in pairs]
+    out["merchant"] = _merge_truncated_names([p[1] for p in pairs], out["category"].tolist())
     return out

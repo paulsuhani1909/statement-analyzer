@@ -12,7 +12,7 @@ NON_RECURRING_CATEGORIES = {"Cash", "Other UPI Payments", "Other"}
 
 ONE_OFF_THRESHOLD = 20_000.0   # a single payment this large is "set aside" unless the payee repeats monthly
 PASS_THROUGH_MIN = 1_000.0     # smaller same-amount pairs are too likely to be coincidence
-PASS_THROUGH_DAYS = 3
+PASS_THROUGH_DAYS = 7
 
 
 def _r(value, digits: int = 2) -> float:
@@ -130,7 +130,7 @@ def weekend_share(df: pd.DataFrame) -> float:
     spend = _spend(df)
     if spend.empty:
         return 0.0
-    weekend = spend.loc[spend["date"].dt.dayofweek >= 5, "spend"].sum()
+    weekend = spend.loc[spend["date"].dt.day_of_week >= 5, "spend"].sum()
     return _r(weekend / spend["spend"].sum() * 100, 1)
 
 
@@ -197,7 +197,7 @@ def predict_next_month(df: pd.DataFrame) -> dict | None:
 def flag_exceptional(df: pd.DataFrame) -> pd.Series:
     """Label each row 'normal', 'pass_through' or 'one_off'.
 
-    pass_through: a payment and a receipt of the same amount within a few days (you paid for
+    pass_through: a payment and a receipt of the same amount within a week (you paid for
     something and a friend paid you back, or money went out and the same sum came in).
     one_off: a single payment of ONE_OFF_THRESHOLD or more, unless that payee shows up in 3+
     months (rent and similar are everyday spending).
@@ -261,5 +261,14 @@ def full_report(df: pd.DataFrame) -> dict:
             "items": exceptional_items(df, kind),
         },
     }
-    report["summary"]["transactions"] = int(len(df))
+    # Headline totals cover everything that moved; "everyday" figures drive the charts and forecast.
+    all_spent = float(-df.loc[df["amount"] < 0, "amount"].sum())
+    all_received = float(df.loc[df["amount"] > 0, "amount"].sum())
+    summ = report["summary"]
+    summ["transactions"] = int(len(df))
+    summ["everyday_spent"] = summ["total_spent"]
+    summ["all_spent"] = _r(all_spent)
+    summ["all_received"] = _r(all_received)
+    summ["net"] = _r(all_received - all_spent)
+    summ["savings_rate"] = _r((all_received - all_spent) / all_received * 100, 1) if all_received > 0 else None
     return report

@@ -8,7 +8,9 @@ Upload a bank / UPI statement (CSV, Excel or text-based PDF) and get:
 - a next-month spend forecast with a range
 - **roast mode**: playful commentary generated from your numbers
 
-Everything is rule-based and runs locally. The statement is processed in memory and never stored or logged.
+Everything is rule-based and runs locally. By default a statement is processed in memory and never stored. If you tick "Save to my history", its transactions go into a local SQLite file (`data/statements.db`, git-ignored), so several months build up into one view and you can fix a payee's category once for all payments. Duplicates are skipped when statements overlap.
+
+**Privacy:** the app has no login. Run it on your own computer only. If you ever deploy it publicly, anyone could read saved data, so leave saving off or add authentication first.
 
 ![Statement Analyzer results page, run on the made-up sample statement](docs/screenshot.png)
 

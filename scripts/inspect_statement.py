@@ -56,9 +56,9 @@ def main() -> int:
     print("\nSpending by category (payment counts):")
     for cat, n in cats.most_common():
         print(f"  {cat:<22} {n:>4}  {n / total * 100:>4.0f}%")
-    uncategorised = cats.get("Other", 0) + cats.get("Other UPI Payments", 0)
+    uncategorised = cats.get("Other", 0) + cats.get("Other UPI Payments", 0) + cats.get("Other Shops (UPI)", 0)
     print(f"\nUncategorised: {uncategorised / total * 100:.0f}% of payments "
-          "(person-to-person UPI payments naturally land in 'Other UPI Payments').")
+          "(payments to people land in 'Other UPI Payments', unrecognised shops in 'Other Shops (UPI)').")
 
     if args.show_unknown:
         unknown = Counter(df.loc[(df["amount"] < 0) & (df["category"] == "Other"), "merchant"])
