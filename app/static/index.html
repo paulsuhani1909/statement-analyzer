@@ -61,6 +61,7 @@ h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -
 .catsel { font: inherit; font-size: .92rem; padding: .3rem .5rem; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--surface); color: var(--ink); max-width: 11rem; }
 .catsel:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
 .rm { color: var(--muted); font-weight: 500; }
+.guess { margin-left: .4rem; color: var(--pink); font-style: italic; }
 .pwrow { margin-top: 1.25rem; display: grid; gap: .6rem; max-width: 34em; }
 .pwrow input { font: inherit; padding: .6rem .9rem; border: 2px solid var(--ink); border-radius: 12px; background: var(--surface); color: var(--ink); }
 #csv { display: block; margin-top: 1rem; }
@@ -515,7 +516,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         <td class="date">${fmtShort(t.date)}</td>
         <td title="${esc(t.description)}">${esc(t.merchant)}<span class="catline"><span class="dot" style="background:${colors.get(t.category) || '#B7CCC4'}"></span>${esc(t.category)}</span></td>
         <td>${saved && t.id != null
-          ? `<select class="catsel" data-id="${t.id}" aria-label="Category for ${esc(t.merchant)}">${(choices.includes(t.category) ? choices : [t.category, ...choices]).map(c => `<option${c === t.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`
+          ? `<select class="catsel" data-id="${t.id}" aria-label="Category for ${esc(t.merchant)}">${(choices.includes(t.category) ? choices : [t.category, ...choices]).map(c => `<option${c === t.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>${t.guess ? '<span class="n guess" title="Guessed from your earlier corrections. Change it and it becomes your own rule.">guess</span>' : ''}`
           : `<span class="dot" style="background:${colors.get(t.category) || '#B7CCC4'}"></span>${esc(t.category)}`}</td>
         <td class="r amt${t.amount > 0 ? ' cr' : ''}">${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</td></tr>`).join('')
         || '<tr><td colspan="4" class="none">No transactions match. Clear the search or pick another category.</td></tr>';

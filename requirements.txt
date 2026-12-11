@@ -9,3 +9,4 @@ xlrd
 pytest
 httpx
 pypdf
+scikit-learn

@@ -7,6 +7,7 @@ from .analysis import full_report
 from .categorizer import add_categories, all_categories
 from .parser import parse_statement
 from .roast import build_roasts
+from . import ml
 from .store import Store, apply_rules
 
 
@@ -21,6 +22,8 @@ def _transactions(df: pd.DataFrame) -> list[dict]:
             "amount": round(float(row.amount), 2),
             "balance": None if pd.isna(row.balance) else round(float(row.balance), 2),
         }
+        if getattr(row, "guess", False):
+            record["guess"] = True  # category was predicted from the user's earlier corrections
         if getattr(row, "id", None) is not None:  # saved transactions carry an id so they can be edited
             record["id"] = int(row.id)
         records.append(record)
@@ -78,9 +81,22 @@ def history_result(store: Store, roast: bool = True, seed: int | None = None,
     df = store.load_transactions()
     if df.empty:
         raise LookupError("No statements saved yet. Upload one to get started.")
+    df = ml.apply_model(df, _payee_model(store, df))
     return _build(df, roast, seed, include_transactions=True, exclude=exclude)
 
 
 def category_choices(store: Store) -> list[str]:
     names = all_categories()
     return names + [c for c in store.custom_categories() if c not in names]
+
+
+def _payee_model(store: Store, df: pd.DataFrame) -> ml.PayeeModel | None:
+    """Train on this person's corrections (strong labels) and on payees the keyword rules already placed."""
+    corrections = {}
+    for key, category in store.get_rules().items():
+        name, _, direction = key.rpartition("|")
+        if direction == "out":
+            corrections[name] = category
+    spend = df[(df["amount"] < 0) & ~df["category"].isin(ml.FALLBACK_CATEGORIES) & (df["merchant"] != "Unknown")]
+    weak = {m.lower(): c for m, c in spend.drop_duplicates("merchant")[["merchant", "category"]].values[: ml.MAX_WEAK_LABELS]}
+    return ml.train(corrections, weak)

@@ -24,6 +24,7 @@ _Screenshot uses the made-up sample statement in `sample_data/`._
 - **Exclude a payee:** click Exclude next to a payee to leave them out of every number (useful for a shared account). Restore brings them back.
 - **Protected PDFs:** if a PDF needs a password, the page asks for it. It is used only to open the file and is never stored.
 - **CSV download:** save the categorized transactions to open in Excel or Sheets.
+- **Learns from your corrections:** once you have fixed about 8 payees in saved history, a small model (TF-IDF over the payee name + logistic regression) guesses categories for similar payees, marked "guess". Fix a guess and it becomes your own rule.
 - **People vs shops:** UPI payments to individuals are kept apart from payments to shops and services.
 
 ## How it works
@@ -107,7 +108,6 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 
 1. Add FastAPI TestClient tests for the routes.
 2. PostgreSQL instead of SQLite, with a user per saved history.
-3. ML categorizer for unknown merchants (TF-IDF + logistic regression trained on corrections).
 4. Auth (JWT). The app has no login today, so run it on your own computer only.
 
 ## License
