@@ -12,7 +12,13 @@ Upload a bank / UPI statement (CSV, Excel or text-based PDF) and get:
 
 Everything is rule-based and runs locally. By default a statement is processed in memory and never stored. If you tick "Save to my history", its transactions go into a local SQLite file (`data/statements.db`, git-ignored), so several months build up into one view and you can fix a payee's category once for all payments. Duplicates are skipped when statements overlap.
 
-**Privacy:** the app has no login. Run it on your own computer only. If you ever deploy it publicly, anyone could read saved data, so leave saving off or add authentication first.
+**Accounts and privacy:** by default there is no login and the app is meant for your own computer. To share one server between people, start it with login switched on:
+
+```bash
+REQUIRE_LOGIN=1 JWT_SECRET="a-long-random-string" uvicorn app.main:app
+```
+
+Each account then has its own saved history that no other account can read or change. Passwords are hashed with scrypt, login returns a signed token (JWT) that expires after 12 hours, and repeated wrong passwords are slowed down. Set `ALLOW_REGISTRATION=0` to stop new sign-ups once your accounts exist. Without `JWT_SECRET` the app creates a random one in `data/.jwt_secret` (git-ignored). Put the app behind HTTPS if you host it, because a login over plain HTTP can be read on the network.
 
 ![Statement Analyzer results page, run on the made-up sample statement](docs/screenshot.png)
 
@@ -107,8 +113,7 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 ## Next steps
 
 1. Add FastAPI TestClient tests for the routes.
-2. PostgreSQL instead of SQLite, with a user per saved history.
-4. Auth (JWT). The app has no login today, so run it on your own computer only.
+2. PostgreSQL instead of SQLite (each user already has their own history).
 
 ## License
 

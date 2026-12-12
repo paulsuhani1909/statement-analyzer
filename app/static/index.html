@@ -61,6 +61,12 @@ h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -
 .catsel { font: inherit; font-size: .92rem; padding: .3rem .5rem; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--surface); color: var(--ink); max-width: 11rem; }
 .catsel:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
 .rm { color: var(--muted); font-weight: 500; }
+.authform { display: grid; gap: .5rem; max-width: 22rem; margin-top: 1.25rem; }
+.authform input { font: inherit; padding: .65rem .9rem; border: 2px solid var(--ink); border-radius: 12px; background: var(--surface); color: var(--ink); }
+.authform label { font-weight: 600; margin-top: .5rem; }
+.authbtns { display: flex; gap: 1.25rem; align-items: center; margin-top: .75rem; }
+.hint { color: var(--muted); font-size: .9rem; margin: 0; }
+.who { margin-right: 1.25rem; font-weight: 600; }
 .guess { margin-left: .4rem; color: var(--pink); font-style: italic; }
 .pwrow { margin-top: 1.25rem; display: grid; gap: .6rem; max-width: 34em; }
 .pwrow input { font: inherit; padding: .6rem .9rem; border: 2px solid var(--ink); border-radius: 12px; background: var(--surface); color: var(--ink); }
@@ -157,12 +163,29 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
 <header class="top">
   <div class="wrap">
     <span class="mark">Statement Analyzer</span>
+    <span class="who" id="who" hidden><span id="whoName"></span> <button class="linkbtn" id="logout" type="button">Log out</button></span>
     <span class="privacy" id="privacy">Your file is read in memory and not stored unless you choose to save it.</span>
   </div>
 </header>
 
 <main class="wrap">
   <p id="error" role="alert" hidden></p>
+
+  <section id="login" hidden>
+    <h1>Log in</h1>
+    <p class="lede">This server keeps a separate saved history for each account. Your statements are only visible to you.</p>
+    <form id="loginForm" class="authform">
+      <label for="lu">Username</label>
+      <input id="lu" autocomplete="username" required minlength="3" maxlength="30">
+      <label for="lp">Password</label>
+      <input id="lp" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
+      <p class="hint">Passwords need at least 8 characters.</p>
+      <span class="authbtns">
+        <button class="btn" id="doLogin" type="submit">Log in</button>
+        <button class="linkbtn" id="doRegister" type="button">Create account</button>
+      </span>
+    </form>
+  </section>
 
   <section id="intake">
     <h1>Where did it all go?</h1>
@@ -208,6 +231,22 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   const monthShort = s => ym(s).toLocaleDateString('en-IN', { month: 'short' });
   const monthLong = s => ym(s).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
+  /* ---------- login (only when the server runs with REQUIRE_LOGIN=1) ---------- */
+  let loginRequired = false, registrationOpen = true, token = null;
+  try { token = sessionStorage.getItem('token'); } catch { /* storage can be blocked; login then lasts until reload */ }
+  const saveToken = t => { token = t; try { t ? sessionStorage.setItem('token', t) : sessionStorage.removeItem('token'); } catch { /* ignore */ } };
+
+  async function authFetch(url, opts = {}) {
+    const headers = new Headers(opts.headers || {});
+    if (token) headers.set('Authorization', 'Bearer ' + token);
+    const res = await fetch(url, { ...opts, headers });
+    if (res.status === 401 && loginRequired && !url.startsWith('/auth/login')) {
+      endSession('Your session ended. Log in again.');
+      throw new Error('Your session ended. Log in again.');
+    }
+    return res;
+  }
+
   /* payees the person has left out of every number (reset for each new statement) */
   let excluded = [];
   let lastFile = null;
@@ -215,7 +254,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   /* ---------- talking to the API ---------- */
   async function api(path, opts = {}) {
     let res;
-    try { res = await fetch(path, opts); }
+    try { res = await authFetch(path, opts); }
     catch { throw new Error("Can't reach the server. Check that uvicorn is still running."); }
     const data = await res.json().catch(() => null);
     if (!res.ok) {
@@ -231,14 +270,14 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     let res;
     try {
       if (src.type === 'sample') {
-        res = await fetch('/sample?' + params);
+        res = await authFetch('/sample?' + params);
       } else if (src.type === 'history') {
-        res = await fetch('/history?' + params);
+        res = await authFetch('/history?' + params);
       } else {
         const body = new FormData();
         body.append('file', src.file);
         if ($('#pdfpw').value) body.append('password', $('#pdfpw').value);
-        res = await fetch('/analyze?' + params, { method: 'POST', body });
+        res = await authFetch('/analyze?' + params, { method: 'POST', body });
       }
     } catch {
       throw new Error("Can't reach the server. Check that uvicorn is still running.");
@@ -259,6 +298,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     document.querySelectorAll('button').forEach(b => { b.disabled = on; });
   };
   function view(name) {
+    $('#login').hidden = name !== 'login';
     $('#intake').hidden = name !== 'intake';
     $('#results').hidden = name !== 'results';
     window.scrollTo({ top: 0 });
@@ -606,7 +646,53 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
     await go({ type: 'history' }, { note: typeof note === 'string' ? note : null });
   }
   $('#openHistory').addEventListener('click', () => openHistory());
-  refreshHistoryLink();
+  /* ---------- login wiring ---------- */
+  function endSession(message) {
+    saveToken(null);
+    $('#who').hidden = true;
+    $('#doRegister').hidden = !registrationOpen;
+    view('login');
+    if (message) showError(message);
+  }
+
+  async function authCall(path) {
+    hideError();
+    const username = $('#lu').value.trim(), password = $('#lp').value;
+    try {
+      const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }) });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((data && typeof data.detail === 'string' && data.detail) || 'Could not log in (error ' + res.status + ').');
+      saveToken(data.token);
+      $('#lp').value = '';
+      startSession(data.username);
+    } catch (e) { showError(e.message); }
+  }
+  function startSession(name) {
+    hideError();
+    $('#whoName').textContent = name;
+    $('#who').hidden = false;
+    view('intake');
+    refreshHistoryLink();
+  }
+  $('#loginForm').addEventListener('submit', e => { e.preventDefault(); authCall('/auth/login'); });
+  $('#doRegister').addEventListener('click', () => {
+    if ($('#loginForm').reportValidity()) authCall('/auth/register');
+  });
+  $('#logout').addEventListener('click', () => { excluded = []; $('#file').value = ''; endSession(null); });
+
+  (async () => {
+    try {
+      const cfg = await (await fetch('/auth/config')).json();
+      loginRequired = !!cfg.login_required; registrationOpen = !!cfg.registration_open;
+    } catch { /* an old server without /auth/config: carry on without login */ }
+    if (!loginRequired) { refreshHistoryLink(); return; }
+    if (!token) { endSession(null); return; }
+    try {
+      const me = await (await authFetch('/auth/me')).json();
+      startSession(me.username);
+    } catch { /* authFetch already moved to the login screen */ }
+  })();
 })();
 </script>
 </body>

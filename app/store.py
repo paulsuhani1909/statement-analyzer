@@ -4,9 +4,13 @@ Money is stored as integer paise so sums are exact. The database file lives in d
 (override with the STATEMENTS_DB environment variable, or pass ":memory:" in tests).
 
 Tables
+    users            accounts, used when the app runs with REQUIRE_LOGIN=1
     uploads          one row per statement file that added something
-    transactions     every saved transaction; unique dedupe_key stops the same row being saved twice
+    transactions     every saved transaction; (user_id, dedupe_key) stops the same row being saved twice
     category_rules   "this payee is always category X", created when you correct a category
+
+Every data row belongs to a user. A Store is bound to one user (LOCAL_USER, 0, when login is off), and
+store.for_user(id) gives another view of the same database, so one person can never read another's rows.
 """
 from __future__ import annotations
 
@@ -21,9 +25,18 @@ import pandas as pd
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "statements.db"
 
+LOCAL_USER = 0  # the single user when login is switched off
+
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    username       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash  TEXT    NOT NULL,
+    created_at     TEXT    NOT NULL
+);
 CREATE TABLE IF NOT EXISTS uploads (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL,
     filename      TEXT    NOT NULL,
     uploaded_at   TEXT    NOT NULL,
     rows_in_file  INTEGER NOT NULL,
@@ -32,23 +45,27 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 CREATE TABLE IF NOT EXISTS transactions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
     upload_id      INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
-    dedupe_key     TEXT    NOT NULL UNIQUE,
+    dedupe_key     TEXT    NOT NULL,
     date           TEXT    NOT NULL,
     description    TEXT    NOT NULL,
     merchant       TEXT    NOT NULL,
     payee_key      TEXT    NOT NULL,
     category       TEXT    NOT NULL,
     amount_paise   INTEGER NOT NULL,
-    balance_paise  INTEGER
+    balance_paise  INTEGER,
+    UNIQUE (user_id, dedupe_key)
 );
-CREATE INDEX IF NOT EXISTS idx_txn_date  ON transactions(date);
+CREATE INDEX IF NOT EXISTS idx_txn_user  ON transactions(user_id, date);
 CREATE INDEX IF NOT EXISTS idx_txn_payee ON transactions(payee_key);
 CREATE INDEX IF NOT EXISTS idx_txn_upload ON transactions(upload_id);
 CREATE TABLE IF NOT EXISTS category_rules (
-    payee_key  TEXT PRIMARY KEY,
-    merchant   TEXT NOT NULL,
-    category   TEXT NOT NULL
+    user_id    INTEGER NOT NULL,
+    payee_key  TEXT    NOT NULL,
+    merchant   TEXT    NOT NULL,
+    category   TEXT    NOT NULL,
+    PRIMARY KEY (user_id, payee_key)
 );
 """
 
@@ -86,16 +103,56 @@ def apply_rules(df: pd.DataFrame, rules: dict[str, str]) -> pd.DataFrame:
     return out
 
 
+def _upgrade_old_database(conn: sqlite3.Connection) -> None:
+    """Databases made before users existed have no user_id column. Keep their tables under a legacy_ name
+    (nothing is deleted) and let the new schema start fresh."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(uploads)")]
+    if cols and "user_id" not in cols:
+        for table in ("transactions", "uploads", "category_rules"):
+            conn.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
+
+
 class Store:
-    def __init__(self, path: str | os.PathLike | None = None):
+    def __init__(self, path: str | os.PathLike | None = None, user_id: int = LOCAL_USER):
         self.path = str(path or os.environ.get("STATEMENTS_DB") or DEFAULT_DB)
+        self.user_id = user_id
         self._shared: sqlite3.Connection | None = None
         if self.path == ":memory:":
             self._shared = sqlite3.connect(":memory:", check_same_thread=False)
         else:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
+            _upgrade_old_database(conn)
             conn.executescript(SCHEMA)
+
+    def for_user(self, user_id: int) -> "Store":
+        """The same database, seen as another user. Shares the connection, so in-memory stores work too."""
+        view = object.__new__(Store)
+        view.path, view.user_id, view._shared = self.path, int(user_id), self._shared
+        return view
+
+    # ---- users ------------------------------------------------------------------------------
+
+    def create_user(self, username: str, password_hash: str) -> int:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._conn() as conn:
+            try:
+                return int(conn.execute(
+                    "INSERT INTO users (username, password_hash, created_at) VALUES (?,?,?)",
+                    (username, password_hash, now),
+                ).lastrowid)
+            except sqlite3.IntegrityError:
+                raise ValueError("That username is taken.") from None
+
+    def find_user(self, username: str) -> dict | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT id, username, password_hash FROM users WHERE username=?", (username,)).fetchone()
+        return dict(row) if row else None
+
+    def get_user(self, user_id: int) -> dict | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT id, username FROM users WHERE id=?", (user_id,)).fetchone()
+        return dict(row) if row else None
 
     @contextmanager
     def _conn(self):
@@ -123,17 +180,17 @@ class Store:
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._conn() as conn:
             upload_id = conn.execute(
-                "INSERT INTO uploads (filename, uploaded_at, rows_in_file, rows_added, rows_skipped) "
-                "VALUES (?, ?, ?, 0, 0)",
-                (filename, now, len(df)),
+                "INSERT INTO uploads (user_id, filename, uploaded_at, rows_in_file, rows_added, rows_skipped) "
+                "VALUES (?, ?, ?, ?, 0, 0)",
+                (self.user_id, filename, now, len(df)),
             ).lastrowid
             added = 0
             for key, row in zip(keys, df.itertuples(index=False)):
                 cur = conn.execute(
-                    "INSERT OR IGNORE INTO transactions (upload_id, dedupe_key, date, description, merchant, "
-                    "payee_key, category, amount_paise, balance_paise) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO transactions (user_id, upload_id, dedupe_key, date, description, "
+                    "merchant, payee_key, category, amount_paise, balance_paise) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (
-                        upload_id, key, row.date.date().isoformat(), row.description, row.merchant,
+                        self.user_id, upload_id, key, row.date.date().isoformat(), row.description, row.merchant,
                         payee_key(row.merchant, row.amount), row.category, _paise(row.amount),
                         None if pd.isna(row.balance) else _paise(row.balance),
                     ),
@@ -141,9 +198,10 @@ class Store:
                 added += cur.rowcount
             skipped = len(df) - added
             if added:
-                conn.execute("UPDATE uploads SET rows_added=?, rows_skipped=? WHERE id=?", (added, skipped, upload_id))
+                conn.execute("UPDATE uploads SET rows_added=?, rows_skipped=? WHERE id=? AND user_id=?",
+                             (added, skipped, upload_id, self.user_id))
             else:
-                conn.execute("DELETE FROM uploads WHERE id=?", (upload_id,))
+                conn.execute("DELETE FROM uploads WHERE id=? AND user_id=?", (upload_id, self.user_id))
                 upload_id = None
         return {
             "upload_id": upload_id, "filename": filename, "rows_in_file": len(df),
@@ -156,37 +214,41 @@ class Store:
         if not category:
             raise ValueError("Category cannot be empty.")
         with self._conn() as conn:
-            row = conn.execute("SELECT merchant, payee_key FROM transactions WHERE id=?", (txn_id,)).fetchone()
+            row = conn.execute(
+                "SELECT merchant, payee_key FROM transactions WHERE id=? AND user_id=?", (txn_id, self.user_id)).fetchone()
             if row is None:
                 raise LookupError("Transaction not found.")
             merchant, key = row["merchant"], row["payee_key"]
             # "Unknown" is not one payee, so never fan a correction out across it.
             applied = apply_to_payee and merchant.strip().lower() != "unknown"
             if applied:
-                n = conn.execute("UPDATE transactions SET category=? WHERE payee_key=?", (category, key)).rowcount
+                n = conn.execute("UPDATE transactions SET category=? WHERE payee_key=? AND user_id=?",
+                                 (category, key, self.user_id)).rowcount
                 conn.execute(
-                    "INSERT INTO category_rules (payee_key, merchant, category) VALUES (?,?,?) "
-                    "ON CONFLICT(payee_key) DO UPDATE SET merchant=excluded.merchant, category=excluded.category",
-                    (key, merchant, category),
+                    "INSERT INTO category_rules (user_id, payee_key, merchant, category) VALUES (?,?,?,?) "
+                    "ON CONFLICT(user_id, payee_key) DO UPDATE SET merchant=excluded.merchant, category=excluded.category",
+                    (self.user_id, key, merchant, category),
                 )
             else:
-                n = conn.execute("UPDATE transactions SET category=? WHERE id=?", (category, txn_id)).rowcount
+                n = conn.execute("UPDATE transactions SET category=? WHERE id=? AND user_id=?",
+                                 (category, txn_id, self.user_id)).rowcount
         return {"updated": n, "payee": merchant, "category": category, "applied_to_payee": applied}
 
     def delete_upload(self, upload_id: int) -> int:
         """Remove a statement and the transactions it added. Returns how many transactions went."""
         with self._conn() as conn:
-            if conn.execute("SELECT 1 FROM uploads WHERE id=?", (upload_id,)).fetchone() is None:
+            if conn.execute("SELECT 1 FROM uploads WHERE id=? AND user_id=?", (upload_id, self.user_id)).fetchone() is None:
                 raise LookupError("Upload not found.")
-            n = conn.execute("SELECT COUNT(*) FROM transactions WHERE upload_id=?", (upload_id,)).fetchone()[0]
-            conn.execute("DELETE FROM uploads WHERE id=?", (upload_id,))
+            n = conn.execute("SELECT COUNT(*) FROM transactions WHERE upload_id=? AND user_id=?",
+                             (upload_id, self.user_id)).fetchone()[0]
+            conn.execute("DELETE FROM uploads WHERE id=? AND user_id=?", (upload_id, self.user_id))
         return int(n)
 
     def clear_all(self) -> None:
         with self._conn() as conn:
-            conn.execute("DELETE FROM transactions")
-            conn.execute("DELETE FROM uploads")
-            conn.execute("DELETE FROM category_rules")
+            conn.execute("DELETE FROM transactions WHERE user_id=?", (self.user_id,))
+            conn.execute("DELETE FROM uploads WHERE user_id=?", (self.user_id,))
+            conn.execute("DELETE FROM category_rules WHERE user_id=?", (self.user_id,))
 
     # ---- reading ----------------------------------------------------------------------------
 
@@ -194,7 +256,8 @@ class Store:
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT id, date, description, merchant, category, amount_paise, balance_paise "
-                "FROM transactions ORDER BY date, id"
+                "FROM transactions WHERE user_id=? ORDER BY date, id",
+                (self.user_id,),
             ).fetchall()
         df = pd.DataFrame(
             [tuple(r) for r in rows],
@@ -210,14 +273,17 @@ class Store:
             rows = conn.execute(
                 "SELECT u.id, u.filename, u.uploaded_at, u.rows_in_file, u.rows_added, u.rows_skipped, "
                 "(SELECT COUNT(*) FROM transactions t WHERE t.upload_id = u.id) AS transactions "
-                "FROM uploads u ORDER BY u.id DESC"
+                "FROM uploads u WHERE u.user_id=? ORDER BY u.id DESC",
+                (self.user_id,),
             ).fetchall()
         return [dict(r) for r in rows]
 
     def get_rules(self) -> dict[str, str]:
         with self._conn() as conn:
-            return {r["payee_key"]: r["category"] for r in conn.execute("SELECT payee_key, category FROM category_rules")}
+            return {r["payee_key"]: r["category"] for r in conn.execute(
+                "SELECT payee_key, category FROM category_rules WHERE user_id=?", (self.user_id,))}
 
     def custom_categories(self) -> list[str]:
         with self._conn() as conn:
-            return [r[0] for r in conn.execute("SELECT DISTINCT category FROM transactions ORDER BY category")]
+            return [r[0] for r in conn.execute(
+                "SELECT DISTINCT category FROM transactions WHERE user_id=? ORDER BY category", (self.user_id,))]
