@@ -50,7 +50,7 @@ Design decisions worth knowing:
 - **Money is exact.** Saved transactions store integer paise, not floats, and de-duplicate on a hash so overlapping statements do not double count.
 - **Keywords match the payee only.** In a UPI line the trailing bank name (for example "Airtel Payments Bank") is ignored, otherwise every payment through that bank looks like a phone recharge.
 - **Honest totals.** The headline counts everything that left the account. Charts and the forecast use everyday spending, with large one-offs and paid-back items shown separately.
-- **Plain Python, no build step.** FastAPI serves one HTML file. SQLite (standard library) keeps the optional history. The tests run in seconds.
+- **Plain Python, no build step.** FastAPI serves one HTML file. SQLite (standard library) keeps the optional history, or PostgreSQL if you set a database URL. The tests run in seconds.
 
 ## Run it
 
@@ -102,6 +102,24 @@ app/static/index.html  the web UI: one file, no build step, charts are inline SV
 
 Monthly spend totals (partial first/last months dropped when 3+ full months remain). With 3+ months it averages a linear trend with the last-3-month mean; otherwise a plain mean. The response includes a range (one standard deviation) and a confidence label. It is a simple baseline, not a financial model.
 
+## PostgreSQL (optional)
+
+Saved history uses SQLite by default, which needs nothing. To use PostgreSQL instead (the same code runs on both):
+
+```bash
+pip install -r requirements-postgres.txt
+docker compose up -d                      # starts a local Postgres, reachable from this computer only
+STATEMENTS_DB=postgresql://statements:statements@localhost:5432/statements uvicorn app.main:app --reload
+```
+
+`DATABASE_URL` works too, which is what most hosting services provide. Tables are created on first start. Existing SQLite history is not copied across. To run the tests on Postgres:
+
+```bash
+TEST_POSTGRES_URL=postgresql://statements:statements@localhost:5432/statements pytest
+```
+
+The tests wipe that database's `public` schema first, so point them at a throwaway database. GitHub Actions runs the suite on both SQLite and Postgres.
+
 ## Known limitations
 
 - PDFs must contain real text (not a scan). The parser tries ruled tables, unruled tables and plain text lines, and keeps the reading whose running balance adds up. Password-protected PDFs are supported: the web page asks for the password, and the inspect script takes `--password`. If a PDF has no opening balance, the direction of its first row is guessed from keywords. Layouts vary by bank; CSV and Excel are the most reliable inputs.
@@ -110,9 +128,11 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 - The tests cover parsing, categorizing, analysis, roast, saved history, login and the HTTP routes themselves (`tests/test_routes.py`, using FastAPI's TestClient).
 - Names that the bank misspells differently ("Velding" and "Vending") stay as two payees. Fix them with the category dropdown in saved history.
 
-## Next steps
+## Ideas for later
 
-2. PostgreSQL instead of SQLite (each user already has their own history).
+1. A demo mode for hosting: sample statement only, uploads and saving switched off.
+2. Match misspelled payee names ("Velding" and "Vending") automatically.
+3. Copy an existing SQLite history into Postgres.
 
 ## License
 

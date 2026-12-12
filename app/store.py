@@ -1,7 +1,10 @@
-"""SQLite storage for saved statements, with de-duplication and category corrections.
+"""Storage for saved statements, with de-duplication and category corrections.
 
-Money is stored as integer paise so sums are exact. The database file lives in data/statements.db
-(override with the STATEMENTS_DB environment variable, or pass ":memory:" in tests).
+Two backends share this code. SQLite is the default: one file, data/statements.db (override with the
+STATEMENTS_DB environment variable, or pass ":memory:" in tests). PostgreSQL is used when STATEMENTS_DB or
+DATABASE_URL is a postgresql:// URL (install psycopg first; see the README).
+
+Money is stored as integer paise so sums are exact.
 
 Tables
     users            accounts, used when the app runs with REQUIRE_LOGIN=1
@@ -24,6 +27,10 @@ from pathlib import Path
 import pandas as pd
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "statements.db"
+
+
+def _is_postgres(target: str) -> bool:
+    return target.startswith(("postgres://", "postgresql://"))
 
 LOCAL_USER = 0  # the single user when login is switched off
 
@@ -69,6 +76,60 @@ CREATE TABLE IF NOT EXISTS category_rules (
 );
 """
 
+SCHEMA_PG = """
+CREATE TABLE IF NOT EXISTS users (
+    id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    username       TEXT NOT NULL,
+    password_hash  TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name ON users (lower(username));
+CREATE TABLE IF NOT EXISTS uploads (
+    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id       BIGINT NOT NULL,
+    filename      TEXT   NOT NULL,
+    uploaded_at   TEXT   NOT NULL,
+    rows_in_file  INTEGER NOT NULL,
+    rows_added    INTEGER NOT NULL,
+    rows_skipped  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transactions (
+    id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id        BIGINT NOT NULL,
+    upload_id      BIGINT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+    dedupe_key     TEXT   NOT NULL,
+    date           TEXT   NOT NULL,
+    description    TEXT   NOT NULL,
+    merchant       TEXT   NOT NULL,
+    payee_key      TEXT   NOT NULL,
+    category       TEXT   NOT NULL,
+    amount_paise   BIGINT NOT NULL,
+    balance_paise  BIGINT,
+    UNIQUE (user_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_txn_user   ON transactions(user_id, date);
+CREATE INDEX IF NOT EXISTS idx_txn_payee  ON transactions(payee_key);
+CREATE INDEX IF NOT EXISTS idx_txn_upload ON transactions(upload_id);
+CREATE TABLE IF NOT EXISTS category_rules (
+    user_id    BIGINT NOT NULL,
+    payee_key  TEXT   NOT NULL,
+    merchant   TEXT   NOT NULL,
+    category   TEXT   NOT NULL,
+    PRIMARY KEY (user_id, payee_key)
+);
+"""
+
+
+class _PgConn:
+    """Makes a psycopg connection look like the sqlite3 one the Store was written against:
+    `?` placeholders become `%s`, rows come back as dicts."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def execute(self, sql: str, params=()):
+        return self.raw.execute(sql.replace("?", "%s"), params)
+
 
 def _paise(value: float) -> int:
     return int(round(float(value) * 100))
@@ -103,6 +164,15 @@ def apply_rules(df: pd.DataFrame, rules: dict[str, str]) -> pd.DataFrame:
     return out
 
 
+def _unique_violation_errors(postgres: bool) -> tuple:
+    errors: tuple = (sqlite3.IntegrityError,)
+    if postgres:
+        from psycopg import errors as pg_errors
+
+        errors += (pg_errors.UniqueViolation,)
+    return errors
+
+
 def _upgrade_old_database(conn: sqlite3.Connection) -> None:
     """Databases made before users existed have no user_id column. Keep their tables under a legacy_ name
     (nothing is deleted) and let the new schema start fresh."""
@@ -114,21 +184,29 @@ def _upgrade_old_database(conn: sqlite3.Connection) -> None:
 
 class Store:
     def __init__(self, path: str | os.PathLike | None = None, user_id: int = LOCAL_USER):
-        self.path = str(path or os.environ.get("STATEMENTS_DB") or DEFAULT_DB)
+        self.path = str(path or os.environ.get("STATEMENTS_DB") or os.environ.get("DATABASE_URL") or DEFAULT_DB)
         self.user_id = user_id
+        self.postgres = _is_postgres(self.path)
         self._shared: sqlite3.Connection | None = None
-        if self.path == ":memory:":
+        if self.postgres:
+            pass
+        elif self.path == ":memory:":
             self._shared = sqlite3.connect(":memory:", check_same_thread=False)
         else:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
-            _upgrade_old_database(conn)
-            conn.executescript(SCHEMA)
+            if self.postgres:
+                for statement in SCHEMA_PG.split(";\n"):
+                    if statement.strip():
+                        conn.execute(statement)
+            else:
+                _upgrade_old_database(conn)
+                conn.executescript(SCHEMA)
 
     def for_user(self, user_id: int) -> "Store":
         """The same database, seen as another user. Shares the connection, so in-memory stores work too."""
         view = object.__new__(Store)
-        view.path, view.user_id, view._shared = self.path, int(user_id), self._shared
+        view.path, view.user_id, view._shared, view.postgres = self.path, int(user_id), self._shared, self.postgres
         return view
 
     # ---- users ------------------------------------------------------------------------------
@@ -138,15 +216,15 @@ class Store:
         with self._conn() as conn:
             try:
                 return int(conn.execute(
-                    "INSERT INTO users (username, password_hash, created_at) VALUES (?,?,?)",
+                    "INSERT INTO users (username, password_hash, created_at) VALUES (?,?,?) RETURNING id",
                     (username, password_hash, now),
-                ).lastrowid)
-            except sqlite3.IntegrityError:
+                ).fetchone()["id"])
+            except _unique_violation_errors(self.postgres):
                 raise ValueError("That username is taken.") from None
 
     def find_user(self, username: str) -> dict | None:
         with self._conn() as conn:
-            row = conn.execute("SELECT id, username, password_hash FROM users WHERE username=?", (username,)).fetchone()
+            row = conn.execute("SELECT id, username, password_hash FROM users WHERE lower(username)=lower(?)", (username,)).fetchone()
         return dict(row) if row else None
 
     def get_user(self, user_id: int) -> dict | None:
@@ -156,6 +234,20 @@ class Store:
 
     @contextmanager
     def _conn(self):
+        if self.postgres:
+            import psycopg  # imported here so SQLite-only installs do not need it
+            from psycopg.rows import dict_row
+
+            raw = psycopg.connect(self.path, row_factory=dict_row)
+            try:
+                yield _PgConn(raw)
+                raw.commit()
+            except Exception:
+                raw.rollback()
+                raise
+            finally:
+                raw.close()
+            return
         conn = self._shared or sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -181,14 +273,15 @@ class Store:
         with self._conn() as conn:
             upload_id = conn.execute(
                 "INSERT INTO uploads (user_id, filename, uploaded_at, rows_in_file, rows_added, rows_skipped) "
-                "VALUES (?, ?, ?, ?, 0, 0)",
+                "VALUES (?, ?, ?, ?, 0, 0) RETURNING id",
                 (self.user_id, filename, now, len(df)),
-            ).lastrowid
+            ).fetchone()["id"]
             added = 0
             for key, row in zip(keys, df.itertuples(index=False)):
                 cur = conn.execute(
-                    "INSERT OR IGNORE INTO transactions (user_id, upload_id, dedupe_key, date, description, "
-                    "merchant, payee_key, category, amount_paise, balance_paise) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO transactions (user_id, upload_id, dedupe_key, date, description, "
+                    "merchant, payee_key, category, amount_paise, balance_paise) VALUES (?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT (user_id, dedupe_key) DO NOTHING",
                     (
                         self.user_id, upload_id, key, row.date.date().isoformat(), row.description, row.merchant,
                         payee_key(row.merchant, row.amount), row.category, _paise(row.amount),
@@ -239,8 +332,8 @@ class Store:
         with self._conn() as conn:
             if conn.execute("SELECT 1 FROM uploads WHERE id=? AND user_id=?", (upload_id, self.user_id)).fetchone() is None:
                 raise LookupError("Upload not found.")
-            n = conn.execute("SELECT COUNT(*) FROM transactions WHERE upload_id=? AND user_id=?",
-                             (upload_id, self.user_id)).fetchone()[0]
+            n = conn.execute("SELECT COUNT(*) AS n FROM transactions WHERE upload_id=? AND user_id=?",
+                             (upload_id, self.user_id)).fetchone()["n"]
             conn.execute("DELETE FROM uploads WHERE id=? AND user_id=?", (upload_id, self.user_id))
         return int(n)
 
@@ -260,7 +353,8 @@ class Store:
                 (self.user_id,),
             ).fetchall()
         df = pd.DataFrame(
-            [tuple(r) for r in rows],
+            [(r["id"], r["date"], r["description"], r["merchant"], r["category"],
+              r["amount_paise"], r["balance_paise"]) for r in rows],
             columns=["id", "date", "description", "merchant", "category", "amount_paise", "balance_paise"],
         )
         df["date"] = pd.to_datetime(df["date"])
@@ -285,5 +379,5 @@ class Store:
 
     def custom_categories(self) -> list[str]:
         with self._conn() as conn:
-            return [r[0] for r in conn.execute(
+            return [r["category"] for r in conn.execute(
                 "SELECT DISTINCT category FROM transactions WHERE user_id=? ORDER BY category", (self.user_id,))]
