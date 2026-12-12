@@ -45,7 +45,7 @@ def train(corrections: dict[str, str], weak_labels: dict[str, str]) -> PayeeMode
     weights = [CORRECTION_WEIGHT if n in corrections else 1.0 for n in names]
     pipe = make_pipeline(
         TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4), lowercase=True),
-        LogisticRegression(max_iter=1000, C=5.0),
+        LogisticRegression(max_iter=1000),
     )
     pipe.fit([n.lower() for n in names], [labelled[n] for n in names],
              logisticregression__sample_weight=weights)

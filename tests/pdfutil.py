@@ -86,3 +86,18 @@ def ruled_statement(rows=SAMPLE_ROWS) -> bytes:
     for x in cols:
         lines.append((x, y0, x, y0 - len(table) * h))
     return make_pdf([{"texts": texts, "lines": lines}])
+
+
+def encrypt_pdf(data: bytes, password: str) -> bytes:
+    """Password-protect a PDF (needs pypdf; tests that use this skip without it)."""
+    import io
+
+    import pypdf
+
+    writer = pypdf.PdfWriter()
+    for page in pypdf.PdfReader(io.BytesIO(data)).pages:
+        writer.add_page(page)
+    writer.encrypt(password)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()

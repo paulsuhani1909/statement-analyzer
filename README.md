@@ -107,12 +107,11 @@ Monthly spend totals (partial first/last months dropped when 3+ full months rema
 - PDFs must contain real text (not a scan). The parser tries ruled tables, unruled tables and plain text lines, and keeps the reading whose running balance adds up. Password-protected PDFs are supported: the web page asks for the password, and the inspect script takes `--password`. If a PDF has no opening balance, the direction of its first row is guessed from keywords. Layouts vary by bank; CSV and Excel are the most reliable inputs.
 - Money received from friends counts as income, which inflates the savings rate.
 - Categorization is keyword-based; unknown merchants fall into "Other UPI Payments" / "Other".
-- The unit tests cover parsing, categorizing, analysis, roast and saved history. The FastAPI routes themselves are only checked by hand.
+- The tests cover parsing, categorizing, analysis, roast, saved history, login and the HTTP routes themselves (`tests/test_routes.py`, using FastAPI's TestClient).
 - Names that the bank misspells differently ("Velding" and "Vending") stay as two payees. Fix them with the category dropdown in saved history.
 
 ## Next steps
 
-1. Add FastAPI TestClient tests for the routes.
 2. PostgreSQL instead of SQLite (each user already has their own history).
 
 ## License
