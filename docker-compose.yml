@@ -1,6 +1,7 @@
 # Local PostgreSQL for the optional Postgres backend:  docker compose up -d
 # Then run the app with:
-#   STATEMENTS_DB=postgresql://statements:statements@localhost:5432/statements uvicorn app.main:app --reload
+#   STATEMENTS_DB=postgresql://statements:statements@localhost:5433/statements uvicorn app.main:app --reload
+# (port 5433 on your computer, so it does not clash with a Postgres already using 5432)
 services:
   db:
     image: postgres:16
@@ -9,7 +10,7 @@ services:
       POSTGRES_PASSWORD: statements
       POSTGRES_DB: statements
     ports:
-      - "127.0.0.1:5432:5432"   # reachable from this computer only
+      - "127.0.0.1:5433:5432"   # reachable from this computer only; change 5433 if it is taken
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

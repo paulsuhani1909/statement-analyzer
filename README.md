@@ -108,14 +108,14 @@ Saved history uses SQLite by default, which needs nothing. To use PostgreSQL ins
 
 ```bash
 pip install -r requirements-postgres.txt
-docker compose up -d                      # starts a local Postgres, reachable from this computer only
-STATEMENTS_DB=postgresql://statements:statements@localhost:5432/statements uvicorn app.main:app --reload
+docker compose up -d                      # starts a local Postgres on port 5433, reachable from this computer only
+STATEMENTS_DB=postgresql://statements:statements@localhost:5433/statements uvicorn app.main:app --reload
 ```
 
 `DATABASE_URL` works too, which is what most hosting services provide. Tables are created on first start. Existing SQLite history is not copied across. To run the tests on Postgres:
 
 ```bash
-TEST_POSTGRES_URL=postgresql://statements:statements@localhost:5432/statements pytest
+TEST_POSTGRES_URL=postgresql://statements:statements@localhost:5433/statements pytest
 ```
 
 The tests wipe that database's `public` schema first, so point them at a throwaway database. GitHub Actions runs the suite on both SQLite and Postgres.
