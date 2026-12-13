@@ -47,13 +47,22 @@ body {
 .linkbtn:hover { color: var(--pink); }
 
 /* intake */
-#intake { padding-block: clamp(2.5rem, 8vw, 6rem) 4rem; }
-h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -.04em; font-weight: 800; margin: 0 0 1.5rem; max-width: 11ch; text-wrap: balance; }
+#intake { padding-block: clamp(2.5rem, 7vw, 5rem) 4rem; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 clamp(2rem, 5vw, 4.5rem); align-items: start; }
+#intake > .intake-main { min-width: 0; }
+.peek { background: var(--surface); border: 1.5px solid var(--rule); border-radius: 22px; padding: 1.5rem 1.5rem 1.25rem; margin-top: .75rem; }
+.peek h2 { font-size: 1.15rem; margin: 0 0 .75rem; letter-spacing: -.01em; }
+.peek ul { list-style: none; margin: 0; padding: 0; }
+.peek li { padding: .7rem 0; border-top: 1px solid var(--rule); font-size: 1rem; line-height: 1.4; }
+.peek li b { display: block; font-weight: 800; }
+.peek li span { color: var(--muted); font-size: .95rem; }
+.peek .mini { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; margin: 0 0 1rem; }
+.peek .mini i { display: block; }
+h1 { font-size: clamp(3rem, 8.5vw, 6.25rem); line-height: .92; letter-spacing: -.04em; font-weight: 800; margin: 0 0 1.5rem; max-width: 11ch; text-wrap: balance; }
 .lede { font-size: 1.25rem; max-width: 34em; margin: 0 0 2.25rem; }
-.drop { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; padding: 2.25rem clamp(1.25rem, 4vw, 2.5rem); background: var(--surface); border: 2px solid var(--ink); border-radius: 22px; cursor: pointer; max-width: 640px; transition: background .15s, border-color .15s; }
+.drop { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; padding: 2.25rem clamp(1.25rem, 4vw, 2.5rem); background: var(--surface); border: 2px dashed var(--ink); border-radius: 22px; cursor: pointer; max-width: 640px; transition: background .15s, border-color .15s; }
 .drop strong { font-size: 1.45rem; font-weight: 800; letter-spacing: -.01em; }
 .drop span { color: var(--muted); }
-.drop:hover, .drop.over { background: #fff; }
+.drop:hover, .drop.over { background: #fff; border-style: solid; }
 .drop.over { border-color: var(--pink); }
 .busy .drop { opacity: .55; pointer-events: none; }
 .intake-actions { display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; align-items: center; margin-top: 1.25rem; }
@@ -71,7 +80,8 @@ h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -
 .pwrow { margin-top: 1.25rem; display: grid; gap: .6rem; max-width: 34em; }
 .pwrow input { font: inherit; padding: .6rem .9rem; border: 2px solid var(--ink); border-radius: 12px; background: var(--surface); color: var(--ink); }
 #csv { display: block; margin-top: 1rem; }
-.ex, .rs { font-size: .85rem; font-weight: 500; color: var(--muted); margin-left: .6rem; }
+.ex, .rs { font-size: .8rem; font-weight: 600; color: var(--muted); margin-left: .6rem; text-decoration: none; border: 1.5px solid var(--rule); border-radius: 999px; padding: .05rem .6rem; background: var(--surface); }
+.ex:hover, .rs:hover { color: var(--pink); border-color: var(--pink); }
 .chip { display: inline-block; margin-right: .75rem; font-weight: 500; }
 .check { display: inline-flex; gap: .5rem; align-items: center; cursor: pointer; }
 .check input { width: 1.1rem; height: 1.1rem; accent-color: var(--pink); }
@@ -83,12 +93,28 @@ h1 { font-size: clamp(3.2rem, 11vw, 7.5rem); line-height: .92; letter-spacing: -
 .resbar { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; justify-content: space-between; margin-bottom: 2.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--rule); }
 .resbar .file { font-weight: 600; overflow-wrap: anywhere; }
 .resbar .acts { display: flex; gap: 1.25rem; align-items: center; flex-wrap: wrap; }
-.persona { font-size: clamp(2.6rem, 8vw, 6rem); line-height: .95; letter-spacing: -.035em; font-weight: 800; color: var(--pink); margin: 0 0 1.5rem; }
-.roast p { font-size: clamp(1.15rem, 2.2vw, 1.45rem); font-weight: 600; line-height: 1.35; margin: 0 0 .9rem; max-width: 34em; }
-.summary { font-size: clamp(1.3rem, 2.5vw, 1.9rem); line-height: 1.3; max-width: 30em; margin: 2rem 0 0; }
+.hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 2rem clamp(2rem, 5vw, 4rem); align-items: start; }
+.hero.solo { grid-template-columns: 1fr; }
+.persona { font-size: clamp(2.3rem, 5.4vw, 4.2rem); line-height: .98; letter-spacing: -.035em; font-weight: 800; color: var(--pink); margin: 0 0 1.25rem; text-wrap: balance; }
+.roast p { font-size: clamp(1.05rem, 1.7vw, 1.2rem); font-weight: 600; line-height: 1.4; margin: 0 0 .7rem; padding-left: .9rem; border-left: 3px solid var(--pink); max-width: 34em; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.hero.solo .stats { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.stat { background: var(--surface); border: 1.5px solid var(--rule); border-radius: 16px; padding: 1rem 1.1rem 1.05rem; min-width: 0; }
+.stat .k { color: var(--muted); font-size: .92rem; font-weight: 600; }
+.stat .v { display: block; font-size: clamp(1.5rem, 2.6vw, 2.15rem); line-height: 1.1; font-weight: 800; letter-spacing: -.025em; margin: .2rem 0 .2rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat .s { color: var(--muted); font-size: .88rem; line-height: 1.35; }
+.stat.key-stat { background: var(--ink); border-color: var(--ink); color: #fff; }
+.stat.key-stat .k, .stat.key-stat .s { color: #B9D6CB; }
+.stat.fc .v { color: var(--pink); }
+.stat.neg .v { color: var(--pink); }
+.summary { font-size: 1.1rem; line-height: 1.5; max-width: 46em; margin: 2rem 0 0; color: var(--ink); }
 .summary b { font-weight: 800; }
-.block { margin-top: 4.5rem; }
-h2.sec { font-size: 1.7rem; letter-spacing: -.02em; font-weight: 800; margin: 0 0 1.25rem; }
+.jump { position: sticky; top: 0; z-index: 5; display: flex; gap: .25rem 1.4rem; flex-wrap: wrap; margin: 2.25rem 0 0; padding: .7rem 0; background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--rule); font-size: .95rem; }
+.jump a { color: var(--ink); font-weight: 600; text-decoration: none; padding: .15rem 0; border-bottom: 2px solid transparent; }
+.jump a:hover { border-bottom-color: var(--pink); }
+.block { scroll-margin-top: 4rem; }
+.block { margin-top: 3.75rem; }
+h2.sec { font-size: 1.5rem; letter-spacing: -.02em; font-weight: 800; margin: 0 0 1.25rem; }
 
 /* money strip */
 .strip { display: flex; height: 64px; border-radius: 14px; overflow: hidden; gap: 2px; animation: reveal .9s cubic-bezier(.2, .7, .2, 1) both; }
@@ -99,6 +125,7 @@ h2.sec { font-size: 1.7rem; letter-spacing: -.02em; font-weight: 800; margin: 0 
 .legend { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); column-gap: 3rem; }
 .legend li { display: grid; grid-template-columns: 14px 1fr auto 4.2em; gap: .75rem; align-items: baseline; padding: .6rem 0; border-bottom: 1px solid var(--rule); }
 .legend li.on { background: rgba(255, 255, 255, .55); }
+.legend li { border-radius: 6px; }
 .sw { width: 14px; height: 14px; border-radius: 4px; align-self: center; }
 .n { color: var(--muted); font-size: .9rem; margin-left: .35rem; }
 .amt { font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -134,7 +161,7 @@ h2.sec { font-size: 1.7rem; letter-spacing: -.02em; font-weight: 800; margin: 0 
 .tools .count { color: var(--muted); margin-left: auto; }
 .tablewrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; min-width: 560px; }
-th { text-align: left; font-weight: 600; color: var(--muted); font-size: .92rem; padding: .5rem .75rem .5rem 0; border-bottom: 2px solid var(--ink); }
+th { position: sticky; top: 0; background: var(--paper); text-align: left; font-weight: 600; color: var(--muted); font-size: .92rem; padding: .5rem .75rem .5rem 0; border-bottom: 2px solid var(--ink); }
 td { padding: .65rem .75rem .65rem 0; border-bottom: 1px solid var(--rule); vertical-align: baseline; }
 th.r, td.r { text-align: right; padding-right: 0; }
 td.date { white-space: nowrap; color: var(--muted); }
@@ -142,6 +169,7 @@ td.amt { font-weight: 600; white-space: nowrap; }
 td.amt.cr { color: var(--credit); }
 td.none { color: var(--muted); padding: 1.5rem 0; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .5rem; }
+tbody tr:hover td { background: rgba(255, 255, 255, .5); }
 #more { margin-top: 1.5rem; }
 .catline { display: none; }
 
@@ -149,7 +177,14 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   .strip { animation: none; }
   .strip i, .drop { transition: none; }
 }
+@media (max-width: 860px) {
+  #intake { grid-template-columns: 1fr; }
+  .hero { grid-template-columns: 1fr; }
+}
 @media (max-width: 560px) {
+  .privacy { font-size: .85rem; }
+  .stat { padding: .85rem .9rem; }
+  .jump { gap: .1rem 1rem; font-size: .9rem; }
   .legend li { grid-template-columns: 14px 1fr auto; }
   .legend .pct { display: none; }
   /* keep the amount on screen: fold the category under the payee */
@@ -188,6 +223,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
   </section>
 
   <section id="intake">
+   <div class="intake-main">
     <h1>Where did it all go?</h1>
     <p class="lede">Drop in a bank or UPI statement (CSV, Excel or PDF). See what you spent on, what repeats every month, and what next month looks like. Roast mode included.</p>
     <div class="drop" id="drop" role="button" tabindex="0" aria-label="Choose a statement file">
@@ -206,6 +242,17 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       <span><input id="pdfpw" type="password" autocomplete="off"> <button class="btn" type="submit">Open PDF</button></span>
     </form>
     <p id="status" role="status"></p>
+   </div>
+   <aside class="peek" aria-label="What you get">
+    <div class="mini" aria-hidden="true"><i style="flex:34;background:#0F766E"></i><i style="flex:22;background:#D81B60"></i><i style="flex:16;background:#F5A524"></i><i style="flex:12;background:#4F46E5"></i><i style="flex:10;background:#22A06B"></i><i style="flex:6;background:#7E9A90"></i></div>
+    <h2>What you get</h2>
+    <ul>
+      <li><b>Where it went</b><span>Every payment sorted into categories, with shops kept apart from friends and family.</span></li>
+      <li><b>What repeats</b><span>Subscriptions and bills that hit every month, and what they add up to in a year.</span></li>
+      <li><b>Next month</b><span>A forecast with a likely range, ignoring one-off payments and money that was paid back.</span></li>
+      <li><b>A roast</b><span>Optional. Turn it off above if you only want the numbers.</span></li>
+    </ul>
+   </aside>
   </section>
 
   <section id="results" hidden></section>
@@ -431,6 +478,24 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       summary += ` ${money(ppl.total)} of that everyday spending (${Math.round(ppl.total / s.total_spent * 100)}%) went to individuals over UPI, such as friends, family and splits, so only ${money(s.total_spent - ppl.total)} went to shops and services.`;
     }
 
+    const fcast = report.prediction;
+    const stat = (k, v, sub, cls = '') => `<div class="stat ${cls}"><span class="k">${k}</span><span class="v">${v}</span><span class="s">${sub}</span></div>`;
+    const kept = s.savings_rate != null
+      ? (s.savings_rate >= 0
+        ? stat('Kept', `${Math.round(s.savings_rate)}%`, `${money(s.net)} left over`)
+        : stat('Overspent', money(-s.net), 'more went out than came in', 'neg'))
+      : '';
+    const hasSA = sa0 && sa0.count;
+    const stats = [
+      stat('Spent', money(allSpent), `${s.transactions ?? ''} transactions`.trim()),
+      stat('Received', money(allRecv), `${fmtDate(s.period_start)} to ${fmtDate(s.period_end)}`),
+      kept,
+      hasSA
+        ? stat('Everyday spending', money(s.total_spent), `after setting aside ${money(sa0.spent)}`, 'key-stat')
+        : (fcast ? stat(`${monthLong(fcast.for_month)} forecast`, money(fcast.predicted_spend), `likely ${money(fcast.range_low)} to ${money(fcast.range_high)}`, 'key-stat') : ''),
+      hasSA && fcast ? stat(`${monthLong(fcast.for_month)} forecast`, money(fcast.predicted_spend), `likely ${money(fcast.range_low)} to ${money(fcast.range_high)}`, 'fc') : '',
+    ].join('');
+
     const strip = cats.map((c, i) =>
       `<i data-i="${i}" style="flex:${c.total} 1 0;background:${colors.get(c.category)}" title="${esc(c.category)}: ${money(c.total)} (${c.share}%)"></i>`).join('');
     const legend = cats.map((c, i) =>
@@ -473,15 +538,19 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
       </div>
       ${excluded.length ? `<p class="notebar exbar">Left out of every number: ${excluded.map(n => `<span class="chip">${esc(n)} <button class="linkbtn rs" data-name="${esc(n)}" type="button">Restore</button></span>`).join(' ')}</p>` : ''}
       ${note ? `<p class="notebar" role="status">${esc(note)}</p>` : ''}
-      <div class="roast" id="roastBox"></div>
+      <div class="hero${roast ? '' : ' solo'}">
+        <div class="roast" id="roastBox"></div>
+        <div class="stats">${stats}</div>
+      </div>
       <p class="summary">${summary}</p>
+      <nav class="jump" aria-label="Sections"><a href="#sec-cats">Where it went</a><a href="#sec-months">Month by month</a><a href="#sec-repeat">Repeats and payees</a><a href="#sec-txns">Every transaction</a></nav>
 
-      <section class="block"><h2 class="sec">Where it went</h2>
+      <section class="block" id="sec-cats"><h2 class="sec">Where it went</h2>
         <div class="strip" id="strip">${strip}</div>
         <ul class="legend" id="legend">${legend}</ul>
       </section>
 
-      <section class="block"><h2 class="sec">Month by month</h2>
+      <section class="block" id="sec-months"><h2 class="sec">Month by month</h2>
         <div class="key"><span style="--c:#10302A">Spent</span><span style="--c:#9CC5B5">Received</span>${p ? '<span class="hatch">Forecast spend, with likely range</span>' : ''}</div>
         <div class="chart-wrap">${monthChart(report.monthly, p)}</div>
         ${forecast}
@@ -489,7 +558,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
 
       ${setAside}
 
-      <div class="block pair">
+      <div class="block pair" id="sec-repeat">
         <section><h2 class="sec">Repeats every month</h2>${recurring}</section>
         <section><h2 class="sec">Biggest payees</h2>${payees}</section>
       </div>
@@ -500,7 +569,7 @@ td.none { color: var(--muted); padding: 1.5rem 0; }
         <button class="linkbtn" id="wipe" type="button">Delete all saved data</button>
       </section>` : ''}
 
-      <section class="block"><h2 class="sec">Every transaction</h2>
+      <section class="block" id="sec-txns"><h2 class="sec">Every transaction</h2>
         <div class="tools">
           <input id="q" type="search" placeholder="Search payee or description" aria-label="Search transactions">
           <select id="cat" aria-label="Filter by category"><option value="">All categories</option>${allCats.map(c => `<option>${esc(c)}</option>`).join('')}</select>
