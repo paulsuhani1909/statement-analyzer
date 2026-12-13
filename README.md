@@ -31,6 +31,7 @@ _Screenshot uses the made-up sample statement in `sample_data/`._
 - **Protected PDFs:** if a PDF needs a password, the page asks for it. It is used only to open the file and is never stored.
 - **CSV download:** save the categorized transactions to open in Excel or Sheets.
 - **Learns from your corrections:** once you have fixed about 8 payees in saved history, a small model (TF-IDF over the payee name + logistic regression) guesses categories for similar payees, marked "guess". Fix a guess and it becomes your own rule.
+- **One payee, one name:** a payee the bank wrote several ways is combined: cut-off names ("Abhimanu" and "Abhimanu Shital Bagal") and shops spelled two ways ("Rave Velding" and "Rave Vending"). Two people with similar names are never merged by spelling alone.
 - **People vs shops:** UPI payments to individuals are kept apart from payments to shops and services.
 
 ## How it works
@@ -120,6 +121,16 @@ TEST_POSTGRES_URL=postgresql://statements:statements@localhost:5433/statements p
 
 The tests wipe that database's `public` schema first, so point them at a throwaway database. GitHub Actions runs the suite on both SQLite and Postgres.
 
+### Moving existing history into Postgres
+
+If you already saved statements in SQLite, copy them across once (the Postgres database must be empty):
+
+```bash
+python scripts/migrate_to_postgres.py --to postgresql://statements:statements@localhost:5433/statements
+```
+
+If it says "No saved statements found" and mentions `--legacy`, your history was saved before accounts existed. Add `--legacy` to the command. The copy is all or nothing, never changes the SQLite file, and refuses to run twice.
+
 ## Known limitations
 
 - PDFs must contain real text (not a scan). The parser tries ruled tables, unruled tables and plain text lines, and keeps the reading whose running balance adds up. Password-protected PDFs are supported: the web page asks for the password, and the inspect script takes `--password`. If a PDF has no opening balance, the direction of its first row is guessed from keywords. Layouts vary by bank; CSV and Excel are the most reliable inputs.
@@ -131,8 +142,6 @@ The tests wipe that database's `public` schema first, so point them at a throwaw
 ## Ideas for later
 
 1. A demo mode for hosting: sample statement only, uploads and saving switched off.
-2. Match misspelled payee names ("Velding" and "Vending") automatically.
-3. Copy an existing SQLite history into Postgres.
 
 ## License
 

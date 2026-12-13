@@ -54,3 +54,40 @@ def test_truncated_names_are_merged_only_when_unique():
     df = add_categories(pd.DataFrame({"description": rows, "amount": [-1.0] * 5}))
     assert list(df["merchant"][:2]) == ["Abhimanu Shital Bagal"] * 2
     assert df["merchant"][4] == "Kalash Riddesh"  # two longer candidates: left alone
+
+
+def _shops(names):
+    import pandas as pd
+    from app.categorizer import add_categories
+    rows = [f"UPI/P2M/{i}/{n.upper()}/UPI/HDFC BANK" for i, n in enumerate(names)]
+    return add_categories(pd.DataFrame({"description": rows, "amount": [-50.0] * len(names)}))
+
+
+def test_misspelled_shop_names_are_merged_to_the_common_spelling():
+    df = _shops(["Rave Vending", "Rave Vending", "Rave Velding", "Zxq Traders"])
+    assert list(df["merchant"][:3]) == ["Rave Vending"] * 3
+    assert df["merchant"][3] == "Zxq Traders"
+
+
+def test_shops_differing_by_a_digit_stay_separate():
+    df = _shops(["Counter Shop 1", "Counter Shop 2"])
+    assert set(df["merchant"]) == {"Counter Shop 1", "Counter Shop 2"}
+
+
+def test_people_with_similar_names_are_never_merged():
+    import pandas as pd
+    from app.categorizer import add_categories
+    rows = ["UPI/P2A/1/ROHAN MEHTA/UPI/SBI", "UPI/P2A/2/ROHAN MEHTRA/UPI/SBI"]
+    df = add_categories(pd.DataFrame({"description": rows, "amount": [-10.0, -10.0]}))
+    assert set(df["merchant"]) == {"Rohan Mehta", "Rohan Mehtra"}
+
+
+def test_short_names_are_not_fuzzy_merged():
+    df = _shops(["Qrs A1", "Qrs A2", "Zed P", "Zed Q"])
+    assert len(set(df["merchant"])) == 4
+
+
+def test_one_letter_apart_cases():
+    from app.categorizer import _one_letter_apart as f
+    assert f("Velding", "Vending") and f("Bakery", "Bakry") and f("Bakery", "Bakerry")
+    assert not f("Shop 1", "Shop 2") and not f("Alpha", "Alpha") and not f("Abc Store", "Xyz Store")

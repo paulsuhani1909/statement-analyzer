@@ -110,6 +110,7 @@ def all_categories() -> list[str]:
     return spend + income
 
 
+SHOP_CATEGORY = "Other Shops (UPI)"
 _FALLBACK_CATEGORIES = {"Other UPI Payments", "Other Shops (UPI)", "Other", "Received via UPI", "Other Income"}
 
 
@@ -127,9 +128,55 @@ def _merge_truncated_names(merchants: list[str], categories: list[str]) -> list[
     return [mapping.get(m, m) if c in _FALLBACK_CATEGORIES else m for m, c in zip(merchants, categories)]
 
 
+def _one_letter_apart(a: str, b: str) -> bool:
+    """True when the names differ by exactly one inserted, dropped or changed letter, and the letter is not a digit
+    ("Shop 1" and "Shop 2" are different places; "Velding" and "Vending" are the same one)."""
+    a, b = a.lower(), b.lower()
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    if len(a) == len(b):
+        differs, rest_equal = (a[i], b[i]), a[i + 1:] == b[i + 1:]
+    elif len(a) > len(b):
+        differs, rest_equal = (a[i],), a[i + 1:] == b[i:]
+    else:
+        differs, rest_equal = (b[i],), b[i + 1:] == a[i:]
+    return rest_equal and not any(ch.isdigit() for ch in differs)
+
+
+def _merge_misspelled_shops(merchants: pd.Series, categories: pd.Series) -> dict[str, str]:
+    """Shop names the bank spelled two ways. Only for shops (UPI payments to businesses), never for people,
+    because two people whose names differ by a letter are usually two people. The more common spelling wins."""
+    shops = merchants[(categories == SHOP_CATEGORY) & (merchants != "Unknown")]
+    counts = shops.value_counts()
+    kept: list[str] = []
+    mapping: dict[str, str] = {}
+    for name in sorted(counts.index, key=lambda n: (-counts[n], n)):
+        if len(name) >= 6:
+            match = next((k for k in kept if _one_letter_apart(name, k)), None)
+            if match:
+                mapping[name] = match
+                continue
+        kept.append(name)
+    return mapping
+
+
+def merge_payee_variants(df: pd.DataFrame) -> pd.DataFrame:
+    """Combine one payee that the bank wrote several ways: cut-off names ("Abhimanu" / "Abhimanu Shital Bagal")
+    and misspelled shops ("Rave Velding" / "Rave Vending")."""
+    out = df.copy()
+    out["merchant"] = _merge_truncated_names(out["merchant"].tolist(), out["category"].tolist())
+    mapping = _merge_misspelled_shops(out["merchant"], out["category"])
+    if mapping:
+        out["merchant"] = out["merchant"].map(lambda m: mapping.get(m, m))
+    return out
+
+
 def add_categories(df: pd.DataFrame) -> pd.DataFrame:
     pairs = [classify(d, a) for d, a in zip(df["description"], df["amount"])]
     out = df.copy()
     out["category"] = [p[0] for p in pairs]
-    out["merchant"] = _merge_truncated_names([p[1] for p in pairs], out["category"].tolist())
-    return out
+    out["merchant"] = [p[1] for p in pairs]
+    return merge_payee_variants(out)

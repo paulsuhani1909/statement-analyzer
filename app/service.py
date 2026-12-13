@@ -8,6 +8,7 @@ from .categorizer import add_categories, all_categories
 from .parser import parse_statement
 from .roast import build_roasts
 from . import ml
+from .categorizer import merge_payee_variants
 from .store import Store, apply_rules
 
 
@@ -81,6 +82,7 @@ def history_result(store: Store, roast: bool = True, seed: int | None = None,
     df = store.load_transactions()
     if df.empty:
         raise LookupError("No statements saved yet. Upload one to get started.")
+    df = merge_payee_variants(df)  # one payee spelled several ways across saved statements
     df = ml.apply_model(df, _payee_model(store, df))
     return _build(df, roast, seed, include_transactions=True, exclude=exclude)
 
